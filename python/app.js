@@ -1,4 +1,7 @@
 const $ = id => document.getElementById(id);
+$('python-book').addEventListener('dblclick', () => {
+  window.open('https://luong.github.io/x26/python/book.pdf', '_blank', 'noopener,noreferrer');
+});
 const fallback = $('code');
 let editor = null;
 // Keep the plain editor usable if the Monaco CDN is unavailable.
