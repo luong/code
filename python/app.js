@@ -55,7 +55,6 @@ function setBusy(value) {
   $('stop').disabled = !value;
   $('io-mode').disabled = value;
   $('add-case').disabled = value;
-  $('clear').disabled = value;
   document.querySelectorAll('#test-cases textarea, #test-cases button').forEach(el => { el.disabled = value || (el.tagName === 'BUTTON' && $('test-cases').children.length === 1); });
 }
 function setWaiting(value) {
@@ -145,11 +144,6 @@ $('stop').onclick = () => {
   worker?.terminate(); worker = null; pythonReady = false; abortTests('Stopped'); setBusy(false);
   append('\n[Program stopped]\n');
   $('status').textContent = 'Stopped. Python will restart on the next run.';
-};
-$('clear').onclick = () => {
-  if (busy) return;
-  $('output').textContent = ''; outputSize = 0;
-  renderTestCases();
 };
 $('download').onclick = () => {
   const url = URL.createObjectURL(new Blob([code.value], {type:'text/x-python;charset=utf-8'}));

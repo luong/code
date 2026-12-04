@@ -43,4 +43,4 @@ with open("output.txt", "w") as f:
 - **Run** chạy lần lượt tất cả case của chế độ đang chọn với cùng một bản chụp mã nguồn, mỗi lần có không gian biến mới. Case lỗi vẫn cho phép case tiếp theo chạy.
 - Kết quả từng case: **Pass**, **Fail**, **Error**; mở **Actual output** để xem kết quả và lỗi. **Stop** ngắt cả đợt chạy và để các case chưa chạy ở trạng thái **Not run**.
 - So sánh chuẩn hóa CRLF thành LF và bỏ qua một dấu xuống dòng cuối. Các dấu cách và dòng trống còn lại được giữ nguyên. Giới hạn hiển thị không được tính là Pass nếu dữ liệu bị cắt.
-- Test cases tự lưu trong localStorage, riêng cho Predefined input và File. **Clear** chỉ xóa kết quả, giữ Input / Expected output.
+- Test cases tự lưu trong localStorage, riêng cho Predefined input và File.
