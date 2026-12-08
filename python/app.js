@@ -146,9 +146,25 @@ $('stop').onclick = () => {
   $('status').textContent = 'Stopped. Python will restart on the next run.';
 };
 $('download').onclick = () => {
+  $('download-name').setCustomValidity('');
+  $('download-dialog').showModal();
+  $('download-name').focus();
+  $('download-name').select();
+};
+$('download-cancel').onclick = () => $('download-dialog').close();
+$('download-name').oninput = () => $('download-name').setCustomValidity('');
+$('download-form').onsubmit = event => {
+  event.preventDefault();
+  const name = $('download-name').value.trim().replace(/(?:\.py)+$/i, '').trim();
+  if (!name || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /^\.+$/.test(name)) {
+    $('download-name').setCustomValidity('Enter a file name without special characters such as / or \\.');
+    $('download-name').reportValidity();
+    return;
+  }
   const url = URL.createObjectURL(new Blob([code.value], {type:'text/x-python;charset=utf-8'}));
-  const link = document.createElement('a'); link.href = url; link.download = 'main.py'; link.click();
+  const link = document.createElement('a'); link.href = url; link.download = name + '.py'; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  $('download-dialog').close();
 };
 $('open').onclick = () => $('file').click();
 $('file').onchange = async event => {
