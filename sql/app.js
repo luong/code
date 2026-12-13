@@ -416,7 +416,7 @@ function addField(field) {
   const nullable = node('input'); nullable.type = 'checkbox'; nullable.checked = !field?.required; nullable.setAttribute('aria-label', 'Allow NULL');
   const pk = node('input'); pk.type = 'checkbox'; pk.checked = !!field?.pk; pk.setAttribute('aria-label', 'Primary key');
   const auto = node('input'); auto.type = 'checkbox'; auto.checked = !!field?.auto; auto.setAttribute('aria-label', 'Auto increment');
-  const defaultValue = node('input'); defaultValue.type = 'text'; defaultValue.value = defaultInput(field?.default); defaultValue.placeholder = 'No default'; defaultValue.setAttribute('aria-label', 'Default value');
+  const defaultValue = node('input'); defaultValue.type = 'text'; defaultValue.value = defaultInput(field?.default); defaultValue.setAttribute('aria-label', 'Default value');
   const sync = () => {
     length.hidden = type.value !== 'VARCHAR'; length.required = !length.hidden; length.disabled = !!field || length.hidden;
     if (pk.checked) nullable.checked = false;
@@ -493,16 +493,16 @@ function renderForeignGroups() {
   };
   foreignGroups.forEach((group, index) => {
     const card = node('div', undefined, 'foreign-group');
-    card.append(select('References table', [['Choose table', ''], ...tables.map(t => [t,t]), ['This table', '@self']], group.table === self || (original.length && group.table === selected) ? '@self' : group.table, value => { group.table = value; group.pairs.forEach(p => p.to = ''); renderForeignGroups(); }));
+    const tableSelect = select('References table', [['Choose table', ''], ...tables.map(t => [t,t]), ['This table', '@self']], group.table === self || (original.length && group.table === selected) ? '@self' : group.table, value => { group.table = value; group.pairs.forEach(p => p.to = ''); renderForeignGroups(); });
     const isSelf = group.table === '@self' || group.table === self || (original.length && group.table === selected);
     const targets = isSelf ? fields.map(row => row.querySelector('[aria-label="Field name"]').value).filter(Boolean) : group.table ? rows(`PRAGMA table_info(${quote(group.table)})`).map(r => r[1]) : [];
-    group.pairs.forEach(pair => {
+    group.pairs.forEach((pair, pairIndex) => {
       const line = node('div', undefined, 'foreign-pair');
       line.append(select('Local field', [['Choose field', ''], ...fields.map((row,i) => [row.querySelector('[aria-label="Field name"]').value || `Field ${i+1}`, String(i)])], fields.includes(pair.row) ? String(fields.indexOf(pair.row)) : '', value => pair.row = value === '' ? null : fields[Number(value)]));
+      if (pairIndex === 0) line.append(tableSelect);
       line.append(select('Referenced field', [['Primary key (implicit)', ''], ...targets.map(t => [t,t])], pair.to, value => pair.to = value));
-      const remove = node('button', '×'); remove.type = 'button'; remove.title = 'Remove column pair'; remove.setAttribute('aria-label', 'Remove column pair'); remove.onclick = () => { group.pairs.splice(group.pairs.indexOf(pair),1); renderForeignGroups(); }; line.append(remove); card.append(line);
+      card.append(line);
     });
-    const add = node('button', '+ Pair'); add.type = 'button'; add.title = 'Add column pair'; add.setAttribute('aria-label', 'Add column pair'); add.onclick = () => { group.pairs.push({row:null,to:''}); renderForeignGroups(); }; card.append(add);
     const actions = ['NO ACTION','RESTRICT','CASCADE','SET NULL','SET DEFAULT'].map(v => [v,v]);
     card.append(select('On update', actions, group.update, value => group.update = value), select('On delete', actions, group.delete, value => group.delete = value));
     const remove = node('button', 'Remove'); remove.type = 'button'; remove.setAttribute('aria-label', 'Remove foreign key'); remove.onclick = () => { foreignGroups.splice(index,1); renderForeignGroups(); }; card.append(remove); container.append(card);
