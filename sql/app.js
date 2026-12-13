@@ -12,6 +12,7 @@ let workerOperation = 'query';
 let activeView = 'tables';
 const dataDrafts = new Map();
 let uniqueGroups = [], originalUnique = [], originalPrimary = [];
+let foreignGroups = [], originalForeign = [];
 const quote = name => '"' + name.replaceAll('"', '""') + '"';
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -396,6 +397,14 @@ function addDragHandle(row) {
     document.addEventListener('pointercancel', end);
   };
 }
+function isDefaultLiteral(value) {
+  const literal = /^(?:NULL|TRUE|FALSE|CURRENT_TIME|CURRENT_DATE|CURRENT_TIMESTAMP|[+-]?\s*(?:0x[0-9a-f]+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)|'(?:''|[^'])*'|"(?:""|[^"])*"|x'[0-9a-f]*')$/i;
+  return literal.test(value.trim());
+}
+function defaultInput(value) {
+  if (value == null) return '';
+  return isDefaultLiteral(value) || value.trim().startsWith('(') ? value : `(${value})`;
+}
 function addField(field) {
   const tr = node('tr'); tr.dataset.original = field ? field.name : '';
   addDragHandle(tr);
@@ -407,6 +416,7 @@ function addField(field) {
   const nullable = node('input'); nullable.type = 'checkbox'; nullable.checked = !field?.required; nullable.setAttribute('aria-label', 'Allow NULL');
   const pk = node('input'); pk.type = 'checkbox'; pk.checked = !!field?.pk; pk.setAttribute('aria-label', 'Primary key');
   const auto = node('input'); auto.type = 'checkbox'; auto.checked = !!field?.auto; auto.setAttribute('aria-label', 'Auto increment');
+  const defaultValue = node('input'); defaultValue.type = 'text'; defaultValue.value = defaultInput(field?.default); defaultValue.placeholder = 'No default'; defaultValue.setAttribute('aria-label', 'Default value');
   const sync = () => {
     length.hidden = type.value !== 'VARCHAR'; length.required = !length.hidden; length.disabled = !!field || length.hidden;
     if (pk.checked) nullable.checked = false;
@@ -415,14 +425,16 @@ function addField(field) {
     auto.hidden = !pk.checked;
     auto.disabled = !pk.checked || type.value !== 'INTEGER';
     if (auto.disabled) auto.checked = false;
+    defaultValue.disabled = auto.checked;
   };
   tr.syncField = sync;
+  auto.onchange = () => sync();
   type.onchange = pk.onchange = () => { sync(); syncPrimaryOptions(); };
   if (field) type.disabled = true;
-  const remove = node('button', 'Remove'); remove.type = 'button'; remove.onclick = () => { tr.remove(); syncPrimaryOptions(); renderUniqueGroups(); };
-  for (const el of [name, type, length, nullable, pk, auto, remove]) { const td = node('td'); td.append(el); tr.append(td); }
-  name.oninput = renderUniqueGroups;
-  $('fields').append(tr); sync(); renderUniqueGroups();
+  const remove = node('button', 'Remove'); remove.type = 'button'; remove.onclick = () => { tr.remove(); syncPrimaryOptions(); renderUniqueGroups(); renderForeignGroups(); };
+  for (const el of [name, type, length, nullable, pk, auto, defaultValue, remove]) { const td = node('td'); td.append(el); tr.append(td); }
+  name.oninput = () => { renderUniqueGroups(); renderForeignGroups(); };
+  $('fields').append(tr); sync(); renderUniqueGroups(); renderForeignGroups();
 }
 function syncPrimaryOptions() {
   const fields = [...$('fields').children];
@@ -430,7 +442,7 @@ function syncPrimaryOptions() {
   fields.forEach(row => {
     row.syncField();
     const auto = row.querySelector('[aria-label="Auto increment"]');
-    if (count !== 1) { auto.checked = false; auto.disabled = true; }
+    if (count !== 1) { auto.checked = false; row.syncField(); auto.disabled = true; }
   });
 }
 function readUniqueKeys() {
@@ -461,6 +473,43 @@ function renderUniqueGroups() {
   });
 }
 $('add-unique').onclick = () => { uniqueGroups.push({rows:[]}); renderUniqueGroups(); };
+function readForeignKeys() {
+  const groups = new Map();
+  rows(`PRAGMA foreign_key_list(${quote(selected)})`).forEach(r => {
+    if (!groups.has(r[0])) groups.set(r[0], {table:r[2], update:r[5], delete:r[6], pairs:[]});
+    groups.get(r[0]).pairs.push({from:r[3], to:r[4]});
+  });
+  return [...groups.values()];
+}
+function renderForeignGroups() {
+  const container = $('foreign-keys'); container.replaceChildren();
+  const fields = [...$('fields').children];
+  const tables = rows("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").flat().filter(t => !original.length || t !== selected);
+  const self = $('table-name').value.trim();
+  const select = (label, options, value, change) => {
+    const wrap = node('label', label), input = node('select'); input.setAttribute('aria-label', label);
+    options.forEach(([text, value]) => input.add(new Option(text, value)));
+    input.value = value ?? ''; input.onchange = () => change(input.value); wrap.append(input); return wrap;
+  };
+  foreignGroups.forEach((group, index) => {
+    const card = node('div', undefined, 'foreign-group');
+    card.append(select('References table', [['Choose table', ''], ...tables.map(t => [t,t]), ['This table', '@self']], group.table === self || (original.length && group.table === selected) ? '@self' : group.table, value => { group.table = value; group.pairs.forEach(p => p.to = ''); renderForeignGroups(); }));
+    const isSelf = group.table === '@self' || group.table === self || (original.length && group.table === selected);
+    const targets = isSelf ? fields.map(row => row.querySelector('[aria-label="Field name"]').value).filter(Boolean) : group.table ? rows(`PRAGMA table_info(${quote(group.table)})`).map(r => r[1]) : [];
+    group.pairs.forEach(pair => {
+      const line = node('div', undefined, 'foreign-pair');
+      line.append(select('Local field', [['Choose field', ''], ...fields.map((row,i) => [row.querySelector('[aria-label="Field name"]').value || `Field ${i+1}`, String(i)])], fields.includes(pair.row) ? String(fields.indexOf(pair.row)) : '', value => pair.row = value === '' ? null : fields[Number(value)]));
+      line.append(select('Referenced field', [['Primary key (implicit)', ''], ...targets.map(t => [t,t])], pair.to, value => pair.to = value));
+      const remove = node('button', 'Remove pair'); remove.type = 'button'; remove.onclick = () => { group.pairs.splice(group.pairs.indexOf(pair),1); renderForeignGroups(); }; line.append(remove); card.append(line);
+    });
+    const add = node('button', 'Add column pair'); add.type = 'button'; add.onclick = () => { group.pairs.push({row:null,to:''}); renderForeignGroups(); }; card.append(add);
+    const actions = ['NO ACTION','RESTRICT','CASCADE','SET NULL','SET DEFAULT'].map(v => [v,v]);
+    card.append(select('On update', actions, group.update, value => group.update = value), select('On delete', actions, group.delete, value => group.delete = value));
+    const remove = node('button', 'Remove foreign key'); remove.type = 'button'; remove.onclick = () => { foreignGroups.splice(index,1); renderForeignGroups(); }; card.append(remove); container.append(card);
+  });
+}
+$('add-foreign').onclick = () => { foreignGroups.push({table:'', update:'NO ACTION', delete:'NO ACTION', pairs:[{row:null,to:''}]}); renderForeignGroups(); };
+$('table-name').oninput = renderForeignGroups;
 $('data-types-help').onclick = () => {
   $('help-dialog').showModal();
   $('help-title').focus({preventScroll:true});
@@ -468,7 +517,9 @@ $('data-types-help').onclick = () => {
 };
 function openStructure(edit) {
   if (edit && hasDataChanges(dataDrafts.get(selected))) { status('Save or reset this table’s edits before changing its structure.', true); return; }
+  foreignGroups = [];
   original = edit ? schema() : [];
+  originalForeign = edit ? readForeignKeys() : [];
   originalPrimary = edit ? rows(`PRAGMA table_info(${quote(selected)})`).filter(r => r[5]).sort((a,b) => a[5]-b[5]).map(r => r[1]) : [];
   originalUnique = edit ? readUniqueKeys() : [];
   uniqueGroups = [];
@@ -484,7 +535,8 @@ function openStructure(edit) {
   }
   const fieldRows = [...$('fields').children];
   uniqueGroups = originalUnique.map(key => ({...key, rows:key.columns.map(c => fieldRows.find(row => row.dataset.original === c.name))}));
-  syncPrimaryOptions(); renderUniqueGroups();
+  foreignGroups = originalForeign.map(key => ({...key, pairs:key.pairs.map(pair => ({row:fieldRows.find(row => row.dataset.original === pair.from), to:pair.to}))}));
+  syncPrimaryOptions(); renderUniqueGroups(); renderForeignGroups();
   $('structure-error').textContent = ''; $('structure-dialog').showModal();
 }
 function closeDatabaseMenu(focus = false) {
@@ -686,7 +738,7 @@ $('delete-table').onclick = () => {
 $('add-field').onclick = () => addField();
 // Tokenize definitions so quoted text, defaults and CHECK expressions remain intact.
 function sqlTokens(sql) {
-  return [...sql.matchAll(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z_0-9$]*|[^\s]/g)]
+  return [...sql.matchAll(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|(?:0[xX][0-9a-fA-F]+|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)|[A-Za-z_][A-Za-z_0-9$]*|[^\s]/g)]
     .filter(match => !match[0].startsWith('--') && !match[0].startsWith('/*'))
     .map(match => ({text:match[0], start:match.index, end:match.index + match[0].length}));
 }
@@ -729,6 +781,53 @@ function removeKeyDefinitions(definition, primary, unique) {
   for (const [start,end] of spans.reverse()) definition = definition.slice(0,start) + definition.slice(end);
   return definition;
 }
+function changeColumnDefault(definition, value) {
+  const tokens = sqlTokens(definition);
+  let depth = 0;
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i].text === '(') depth++;
+    if (tokens[i].text === ')') depth--;
+    if (depth || tokens[i].text.toUpperCase() !== 'DEFAULT') continue;
+    let end = i + 1;
+    if (/^[+-]$/.test(tokens[end]?.text)) end++;
+    if (/^x$/i.test(tokens[end]?.text) && tokens[end+1]?.text.startsWith("'")) end++;
+    if (tokens[end]?.text === '(') {
+      let level = 1;
+      while (++end < tokens.length && level) { if (tokens[end].text === '(') level++; if (tokens[end].text === ')') level--; }
+      end--;
+    }
+    let start = tokens[i].start;
+    if (tokens[i-2]?.text.toUpperCase() === 'CONSTRAINT') start = tokens[i-2].start;
+    definition = definition.slice(0,start) + definition.slice(tokens[end].end);
+    break;
+  }
+  return definition + (value ? `\n DEFAULT ${value}` : '');
+}
+function removeForeignDefinition(definition) {
+  const tokens = sqlTokens(definition);
+  const first = tokens[0]?.text.toUpperCase() === 'CONSTRAINT' ? tokens[2] : tokens[0];
+  if (first?.text.toUpperCase() === 'FOREIGN') return null;
+  let depth = 0;
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i].text === '(') depth++;
+    if (tokens[i].text === ')') depth--;
+    if (depth || tokens[i].text.toUpperCase() !== 'REFERENCES') continue;
+    let end = i + 2;
+    if (tokens[end]?.text === '(') { while (tokens[end]?.text !== ')' && end < tokens.length) end++; end++; }
+    while (end < tokens.length) {
+      const word = tokens[end].text.toUpperCase();
+      if (word === 'ON') { end += 3; if (/^(SET|NO)$/i.test(tokens[end-1]?.text)) end++; }
+      else if (word === 'MATCH') end += 2;
+      else if (word === 'DEFERRABLE') end++;
+      else if (word === 'NOT' && tokens[end+1]?.text.toUpperCase() === 'DEFERRABLE') end += 2;
+      else if (word === 'INITIALLY') end += 2;
+      else break;
+    }
+    const start = tokens[i-2]?.text.toUpperCase() === 'CONSTRAINT' ? tokens[i-2].start : tokens[i].start;
+    return definition.slice(0,start) + definition.slice(tokens[end-1].end);
+  }
+  return definition;
+}
 function rebuildNullability(tableName, changed, keyChanges = null) {
   const createSql = rows(`SELECT sql FROM sqlite_schema WHERE type='table' AND name='${tableName.replaceAll("'", "''")}'`)[0][0];
   if (/^CREATE\s+VIRTUAL/i.test(createSql)) throw Error('Change this virtual table using Query.');
@@ -745,14 +844,18 @@ function rebuildNullability(tableName, changed, keyChanges = null) {
   }
   const decode = value => value[0] === '[' ? value.slice(1, -1) : /["'`]/.test(value[0]) ? value.slice(1, -1).replaceAll(value[0] + value[0], value[0]) : value;
   definitions = definitions.flatMap(definition => {
+    if (keyChanges?.foreignChanged) { definition = removeForeignDefinition(definition); if (definition === null) return []; }
     if (keyChanges) {
       definition = removeKeyDefinitions(definition, keyChanges.primaryChanged, keyChanges.uniqueChanged);
       if (definition === null) return [];
     }
     const first = sqlTokens(definition)[0];
+    if (first && keyChanges?.removed.some(f => f.name.toLowerCase() === decode(first.text).toLowerCase())) return [];
     if (!first || /^(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)$/i.test(first.text)) return definition;
     const change = changed.find(f => f.name.toLowerCase() === decode(first.text).toLowerCase());
-    return change ? setColumnNullability(definition, change.required) : definition;
+    if (change) definition = setColumnNullability(definition, change.required);
+    const defaultChange = keyChanges?.defaultChanges.find(f => f.name.toLowerCase() === decode(first.text).toLowerCase());
+    return defaultChange ? changeColumnDefault(definition, defaultChange.default) : definition;
   });
   if (keyChanges?.primaryChanged && keyChanges.primary.length) {
     const primary = keyChanges.primary;
@@ -762,10 +865,12 @@ function rebuildNullability(tableName, changed, keyChanges = null) {
   }
   if (keyChanges?.uniqueChanged) keyChanges.unique.forEach(key => definitions.push(`UNIQUE (${key.columns.map(c => `${quote(c.name)}${c.collation ? ` COLLATE ${quote(c.collation)}` : ''}${c.desc ? ' DESC' : ''}`).join(', ')})`));
   if (keyChanges?.uniqueChanged && rows(`PRAGMA index_list(${quote(tableName)})`).some(r => r[3] === 'u' && !keyChanges.oldUnique.some(key => key.source === r[1]))) throw Error('Unique keys on generated fields must be changed using Query.');
+  if (keyChanges?.added) definitions.push(...keyChanges.added);
+  if (keyChanges?.foreignChanged) definitions.push(...keyChanges.foreignSql);
   const excludedIndexes = keyChanges?.uniqueChanged ? keyChanges.oldUnique.filter(k => k.origin === 'c').map(k => k.source) : [];
   const objects = (db.exec("SELECT name, sql FROM sqlite_schema WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL", [tableName])[0]?.values || []).filter(([name]) => !excludedIndexes.includes(name)).map(([,sql]) => sql);
   const columns = rows(`PRAGMA table_xinfo(${quote(tableName)})`);
-  const copy = columns.filter(c => c[6] === 0).map(c => c[1]);
+  const copy = columns.filter(c => c[6] === 0 && !keyChanges?.removed.some(f => f.name === c[1])).map(c => c[1]);
   if (!/\bWITHOUT\s+ROWID\b/i.test(createSql)) {
     const rowid = ['rowid', '_rowid_', 'oid'].find(name => !columns.some(c => c[1].toLowerCase() === name));
     if (rowid) copy.unshift(rowid);
@@ -791,7 +896,7 @@ function rebuildNullability(tableName, changed, keyChanges = null) {
 $('structure-form').onsubmit = e => {
   e.preventDefault();
   const name = $('table-name').value.trim();
-  const fields = [...$('fields').children].map(tr => { const els = tr.querySelectorAll('input,select'); return {old:tr.dataset.original, name:els[0].value.trim(), type:els[1].value, length:Number(els[2].value), required:!els[3].checked, pk:els[4].checked, auto:els[5].checked}; });
+  const fields = [...$('fields').children].map(tr => { const els = tr.querySelectorAll('input,select'); return {old:tr.dataset.original, name:els[0].value.trim(), type:els[1].value, length:Number(els[2].value), required:!els[3].checked, pk:els[4].checked, auto:els[5].checked, default:els[5].checked ? '' : els[6].value.trim()}; });
   try {
     if (!name || !fields.length || fields.some(f => !f.name)) throw Error('Enter a table name and at least one named field.');
     if (new Set(fields.map(f => f.name.toLowerCase())).size !== fields.length) throw Error('Field names must be unique.');
@@ -813,31 +918,59 @@ $('structure-form').onsubmit = e => {
     const uniqueSql = unique.map(key => `UNIQUE (${key.columns.map(c => `${quote(c.name)}${c.collation ? ` COLLATE ${quote(c.collation)}` : ''}${c.desc ? ' DESC' : ''}`).join(', ')})`);
     if (fields.some(f => f.type === 'VARCHAR' && (!Number.isInteger(f.length) || f.length < 1 || f.length > 1000000))) throw Error('VARCHAR length must be a whole number from 1 to 1,000,000.');
     if (fields.some(f => f.auto && (primary.length !== 1 || !f.pk || f.type !== 'INTEGER'))) throw Error('Auto increment needs exactly one primary key of type INTEGER.');
-    const definition = f => `${quote(f.name)} ${f.type === 'VARCHAR' ? `VARCHAR(${f.length})` : f.type}${f.auto ? ' PRIMARY KEY AUTOINCREMENT' : ''}${f.required || f.pk ? ' NOT NULL' : ''}${f.type === 'VARCHAR' ? ` CHECK (length(${quote(f.name)}) <= ${f.length})` : ''}`;
+    const fieldRows = [...$('fields').children];
+    const foreign = foreignGroups.map(group => {
+      if (!group.table || !group.pairs.length || group.pairs.some(p => !fieldRows.includes(p.row))) throw Error('Choose a table and local fields for each foreign key.');
+      const pairs = group.pairs.map(p => ({from:fields[fieldRows.indexOf(p.row)].name, to:p.to || null}));
+      if (new Set(pairs.map(p => p.from)).size !== pairs.length) throw Error('A foreign key cannot repeat a local field.');
+      if (pairs.some(p => p.to) && pairs.some(p => !p.to)) throw Error('Choose all referenced fields, or use the implicit primary key for every pair.');
+      return {table:group.table === '@self' || (original.length && group.table === selected) ? name : group.table, update:group.update, delete:group.delete, pairs};
+    });
+    const oldForeign = originalForeign.map(key => ({...key, table:key.table === selected ? name : key.table, pairs:key.pairs.map(p => ({from:fields.find(f => f.old === p.from)?.name, to:key.table === selected ? fields.find(f => f.old === p.to)?.name || p.to : p.to}))}));
+    const foreignChanged = JSON.stringify(oldForeign) !== JSON.stringify(foreign);
+    const foreignSql = foreign.map(key => `FOREIGN KEY (${key.pairs.map(p => quote(p.from)).join(', ')}) REFERENCES ${quote(original.length && key.table === name ? selected : key.table)}${key.pairs[0].to ? ` (${key.pairs.map(p => quote(p.to)).join(', ')})` : ''} ON UPDATE ${key.update} ON DELETE ${key.delete}`);
+    const defaultChanges = fields.filter(f => f.old && defaultInput(original.find(old => old.name === f.old).default).trim() !== f.default);
+    for (const f of fields) {
+      if (!f.default) continue;
+      const probe = new SQL.Database();
+      try {
+        const tokens = sqlTokens(f.default);
+        let depth = 0;
+        const wrapped = tokens[0]?.text === '(' && tokens.every((t,i) => { if (t.text === '(') depth++; if (t.text === ')') depth--; return depth > 0 || (depth === 0 && i === tokens.length-1); });
+        if ((!wrapped && !isDefaultLiteral(f.default)) || tokens.some(t => t.text === ';')) throw Error('Default value must be a single SQL value or expression.');
+        probe.run(`CREATE TABLE validation (value DEFAULT ${f.default})`);
+        const info = probe.exec('PRAGMA table_info(validation)')[0].values;
+        if (info.length !== 1 || info[0][3] || info[0][5] || !info[0][4]) throw Error('Enter only a default value, without column constraints.');
+      } finally { probe.close(); }
+    }
+    const definition = f => `${quote(f.name)} ${f.type === 'VARCHAR' ? `VARCHAR(${f.length})` : f.type}${f.auto ? ' PRIMARY KEY AUTOINCREMENT' : ''}${f.required || f.pk ? ' NOT NULL' : ''}${f.default ? ` DEFAULT ${f.default}` : ''}${f.type === 'VARCHAR' ? ` CHECK (length(${quote(f.name)}) <= ${f.length})` : ''}`;
     if (original.length) {
       const removed = original.filter(f => !fields.some(n => n.old === f.name));
       if (removed.length && !confirm('Delete these fields and all their data: ' + removed.map(f => f.name).join(', ') + '?')) return;
       const nullChanges = fields.filter(f => f.old && original.find(old => old.name === f.old).required !== f.required);
-      const rebuildKeys = primaryChanged || uniqueChanged;
+      const rebuildKeys = primaryChanged || uniqueChanged || foreignChanged || defaultChanges.length > 0 || fields.some(f => !f.old && f.default);
       if (nullChanges.length || rebuildKeys) db.run('PRAGMA foreign_keys=OFF');
       db.run('BEGIN');
       // Temporary names also allow swapping two field names safely.
       const rename = fields.filter(f => f.old && f.old !== f.name);
       const prefix = '__sql_terminal_' + Date.now() + '_';
       rename.forEach((f, i) => db.run(`ALTER TABLE ${quote(selected)} RENAME COLUMN ${quote(f.old)} TO ${quote(prefix + i)}`));
-      removed.forEach(f => db.run(`ALTER TABLE ${quote(selected)} DROP COLUMN ${quote(f.name)}`));
+      if (!rebuildKeys && !nullChanges.length) removed.forEach(f => db.run(`ALTER TABLE ${quote(selected)} DROP COLUMN ${quote(f.name)}`));
       rename.forEach((f, i) => db.run(`ALTER TABLE ${quote(selected)} RENAME COLUMN ${quote(prefix + i)} TO ${quote(f.name)}`));
-      fields.filter(f => !f.old).forEach(f => db.run(`ALTER TABLE ${quote(selected)} ADD COLUMN ${definition({...f, pk:false, auto:false})}`));
+      if (!rebuildKeys && !nullChanges.length) fields.filter(f => !f.old).forEach(f => db.run(`ALTER TABLE ${quote(selected)} ADD COLUMN ${definition({...f, pk:false, auto:false})}`));
       if (nullChanges.length || rebuildKeys) {
         const requiredChanges = [...nullChanges, ...fields.filter(f => f.pk && !nullChanges.includes(f))];
-        rebuildNullability(selected, requiredChanges, {primaryChanged, primary, uniqueChanged, unique, oldUnique:originalUnique});
+        rebuildNullability(selected, requiredChanges, {primaryChanged, primary, uniqueChanged, unique, oldUnique:originalUnique, foreignChanged, foreignSql, defaultChanges, removed, added:fields.filter(f => !f.old).map(f => definition({...f, pk:false, auto:false}))});
         if (rows('PRAGMA foreign_key_check').length) throw Error('This change would violate a foreign key constraint.');
       }
       // Restore normal ALTER TABLE reference updates before a table rename.
       if (name !== selected) db.run(`ALTER TABLE ${quote(selected)} RENAME TO ${quote(name)}`);
       db.run('COMMIT');
     } else {
-      db.run(`CREATE TABLE ${quote(name)} (${[...fields.map(definition), ...(primary.length && !fields.some(f => f.auto) ? [`PRIMARY KEY (${primary.map(f => quote(f.name)).join(', ')})`] : []), ...uniqueSql].join(', ')})`);
+      db.run('BEGIN');
+      db.run(`CREATE TABLE ${quote(name)} (${[...fields.map(definition), ...(primary.length && !fields.some(f => f.auto) ? [`PRIMARY KEY (${primary.map(f => quote(f.name)).join(', ')})`] : []), ...uniqueSql, ...foreignSql].join(', ')})`);
+      if (rows(`PRAGMA foreign_key_check(${quote(name)})`).length) throw Error('This change would violate a foreign key constraint.');
+      db.run('COMMIT');
     }
     const previousName = selected;
     dataDrafts.delete(name);
