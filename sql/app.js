@@ -890,7 +890,6 @@ $('stop').onclick = () => {
   if (restoring) status('Restore stopped. Current data was kept.');
   else { $('query-results').replaceChildren(node('p', 'Query stopped. Changes from this run were discarded.', 'muted')); status('Query stopped.'); }
 };
-$('clear').onclick = () => $('query-results').replaceChildren(node('p', 'Query results will appear here.', 'muted'));
 $('query').onkeydown = e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); $('run').click(); }
   if (e.key === 'Tab') { e.preventDefault(); const input = e.target; input.setRangeText('    ', input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
