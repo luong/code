@@ -500,12 +500,12 @@ function renderForeignGroups() {
       const line = node('div', undefined, 'foreign-pair');
       line.append(select('Local field', [['Choose field', ''], ...fields.map((row,i) => [row.querySelector('[aria-label="Field name"]').value || `Field ${i+1}`, String(i)])], fields.includes(pair.row) ? String(fields.indexOf(pair.row)) : '', value => pair.row = value === '' ? null : fields[Number(value)]));
       line.append(select('Referenced field', [['Primary key (implicit)', ''], ...targets.map(t => [t,t])], pair.to, value => pair.to = value));
-      const remove = node('button', 'Remove pair'); remove.type = 'button'; remove.onclick = () => { group.pairs.splice(group.pairs.indexOf(pair),1); renderForeignGroups(); }; line.append(remove); card.append(line);
+      const remove = node('button', '×'); remove.type = 'button'; remove.title = 'Remove column pair'; remove.setAttribute('aria-label', 'Remove column pair'); remove.onclick = () => { group.pairs.splice(group.pairs.indexOf(pair),1); renderForeignGroups(); }; line.append(remove); card.append(line);
     });
-    const add = node('button', 'Add column pair'); add.type = 'button'; add.onclick = () => { group.pairs.push({row:null,to:''}); renderForeignGroups(); }; card.append(add);
+    const add = node('button', '+ Pair'); add.type = 'button'; add.title = 'Add column pair'; add.setAttribute('aria-label', 'Add column pair'); add.onclick = () => { group.pairs.push({row:null,to:''}); renderForeignGroups(); }; card.append(add);
     const actions = ['NO ACTION','RESTRICT','CASCADE','SET NULL','SET DEFAULT'].map(v => [v,v]);
     card.append(select('On update', actions, group.update, value => group.update = value), select('On delete', actions, group.delete, value => group.delete = value));
-    const remove = node('button', 'Remove foreign key'); remove.type = 'button'; remove.onclick = () => { foreignGroups.splice(index,1); renderForeignGroups(); }; card.append(remove); container.append(card);
+    const remove = node('button', 'Remove'); remove.type = 'button'; remove.setAttribute('aria-label', 'Remove foreign key'); remove.onclick = () => { foreignGroups.splice(index,1); renderForeignGroups(); }; card.append(remove); container.append(card);
   });
 }
 $('add-foreign').onclick = () => { foreignGroups.push({table:'', update:'NO ACTION', delete:'NO ACTION', pairs:[{row:null,to:''}]}); renderForeignGroups(); };
