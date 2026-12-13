@@ -500,7 +500,7 @@ function renderForeignGroups() {
       const line = node('div', undefined, 'foreign-pair');
       line.append(select('Local field', [['Choose field', ''], ...fields.map((row,i) => [row.querySelector('[aria-label="Field name"]').value || `Field ${i+1}`, String(i)])], fields.includes(pair.row) ? String(fields.indexOf(pair.row)) : '', value => pair.row = value === '' ? null : fields[Number(value)]));
       if (pairIndex === 0) line.append(tableSelect);
-      line.append(select('Referenced field', [['Primary key (implicit)', ''], ...targets.map(t => [t,t])], pair.to, value => pair.to = value));
+      line.append(select('Referenced field', [['Choose field', ''], ...targets.map(t => [t,t])], pair.to, value => pair.to = value));
       card.append(line);
     });
     const actions = ['NO ACTION','RESTRICT','CASCADE','SET NULL','SET DEFAULT'].map(v => [v,v]);
