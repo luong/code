@@ -659,12 +659,13 @@ loader.onerror = fallbackEditor;
 loader.onload = () => {
   window.MonacoEnvironment = {getWorkerUrl:() => new URL('editor-worker.js',location.href).href};
   window.require.config({paths:{vs:'vendor/monaco/vs'}});
-  window.require(['vs/editor/editor.main'], () => {
+  window.require(['vs/editor/editor.main'], async () => {
     try {
+      await new Promise((resolve,reject) => window.require(['vs/language/html/htmlMode','vs/language/css/cssMode'],resolve,reject));
       clearTimeout(editorTimeout);
-      if (window.emmetMonaco) { emmetMonaco.emmetHTML(monaco); emmetMonaco.emmetCSS(monaco); }
+      enableEmbeddedCSS(monaco);
       $('monaco').hidden = false;
-      editor = monaco.editor.create($('monaco'),{model:!currentFile() || currentFile().blob ? null : fileModel(currentFile()),theme:'vs-dark',automaticLayout:true,fontSize:15,lineHeight:25,fontFamily:'Menlo, Monaco, monospace',minimap:{enabled:false},tabSize:2,insertSpaces:true,padding:{top:16,bottom:16},scrollBeyondLastLine:false,lineNumbersMinChars:3,wordWrap:'on',renderLineHighlight:'none',occurrencesHighlight:'off',selectionHighlight:false,matchBrackets:'never',ariaLabel:currentFile()?.path || 'Code',tabCompletion:'on'});
+      editor = monaco.editor.create($('monaco'),{model:!currentFile() || currentFile().blob ? null : fileModel(currentFile()),theme:'vs-dark',automaticLayout:true,fontSize:15,lineHeight:25,fontFamily:'Menlo, Monaco, monospace',minimap:{enabled:false},tabSize:2,insertSpaces:true,padding:{top:16,bottom:16},scrollBeyondLastLine:false,lineNumbersMinChars:3,wordWrap:'on',renderLineHighlight:'none',occurrencesHighlight:'off',selectionHighlight:false,matchBrackets:'never',ariaLabel:currentFile()?.path || 'Code',quickSuggestions:{other:true,comments:false,strings:true},suggestOnTriggerCharacters:true,quickSuggestionsDelay:100,acceptSuggestionOnEnter:'on',snippetSuggestions:'inline',tabCompletion:'on'});
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => refreshPreview());
       selectFile(project.current,false); $('editor-status').textContent = '';
     } catch { editor?.dispose(); editor = null; $('monaco').hidden = true; $('code').hidden = false; $('code').value = currentFile()?.content || ''; selectFile(project.current,false); fallbackEditor(); }
