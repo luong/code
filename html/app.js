@@ -1,249 +1,355 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const STORAGE_KEY = 'html-terminal-project-v1';
-const WORKSPACE_KEY = 'html-terminal-workspace-v1';
-const LANGUAGES = ['html', 'css', 'javascript'];
-const DEFAULTS = {
-  html:'<html>\n<head>\n  <title>My first page</title>\n</head>\n<body>\n  <h1>Hello!</h1>\n  <p>This is my page.</p>\n</body>\n</html>',
-  path:'file1.html', css:'',
-  javascript:'', active:'html', viewport:'responsive', split:50,
-};
-let project = {...DEFAULTS}, editor = null, models = {}, active = 'html';
-let previewTimer, previewToken = '', consoleLines = 0, saveError = false;
-try {
-  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-  if (saved) {
-    for (const language of LANGUAGES) if (typeof saved[language] === 'string') project[language] = saved[language];
-    if (LANGUAGES.includes(saved.active)) project.active = saved.active;
-    if (['responsive','tablet','mobile'].includes(saved.viewport)) project.viewport = saved.viewport;
-    if (Number.isFinite(saved.split)) project.split = Math.max(25, Math.min(75, saved.split));
-  }
-} catch { saveError = true; }
-const VIRTUAL_ROOT = 'https://html-terminal.invalid/';
-function normalizedPath(path) {
+const STORAGE_KEY = 'html-terminal-files-v1';
+const DEFAULT_HTML = '<!doctype html>\n<html>\n<head><title>My first page</title></head>\n<body><h1>Hello!</h1></body>\n</html>';
+let project = {files:[{path:'file1.html',content:DEFAULT_HTML}],current:0,viewport:'responsive',split:50};
+let previewPayload = null;
+let editor = null, previewTimer, previewToken = '', consoleLines = 0, saveError = false;
+const models = new Map();
+const assetURLs = new Map();
+let database = null, storageReady = false, saveQueue = Promise.resolve();
+function assetURL(file) {
+  if (!assetURLs.has(file.blob)) assetURLs.set(file.blob,URL.createObjectURL(file.blob));
+  return assetURLs.get(file.blob);
+}
+function releaseUnusedAssets() {
+  const used = new Set(project.files.map(f => f.blob).filter(Boolean));
+  for (const [blob,url] of assetURLs) if (!used.has(blob)) { URL.revokeObjectURL(url); assetURLs.delete(blob); }
+}
+window.addEventListener('pagehide',() => { for (const url of assetURLs.values()) URL.revokeObjectURL(url); assetURLs.clear(); });
+function normalizePath(value) {
   const parts = [];
-  for (const part of path.trim().replaceAll('\\','/').split('/')) {
+  for (const part of value.trim().replaceAll('\\','/').split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') parts.pop(); else parts.push(part);
   }
   return parts.join('/');
 }
-function pathKey(path) { return normalizedPath(path).toLowerCase(); }
-function virtualFileURL(path) {
-  return VIRTUAL_ROOT + normalizedPath(path).split('/').map(encodeURIComponent).join('/');
+function validFiles(files) {
+  return Array.isArray(files) && files.length && files.every(f => typeof f?.path === 'string' && normalizePath(f.path) === f.path && (Workspace.isText(f.path) && typeof f.content === 'string' && !f.blob || Workspace.mime(f.path) && f.blob instanceof Blob)) && new Set(files.map(f => f.path.toLowerCase())).size === files.length;
 }
-let previewFragment = '';
-function availablePath(path, used) {
-  path = normalizedPath(path);
-  if (!used.has(pathKey(path))) return path;
-  const match = /^(.*?)(\.html?)$/i.exec(path);
-  const stem = match ? match[1] : path, extension = match ? match[2] : '.html';
-  let number = 2;
-  while (used.has(pathKey(`${stem}-${number}${extension}`))) number++;
-  return `${stem}-${number}${extension}`;
-}
-function nextFilePath() {
-  const used = new Set(projects.map(tab => pathKey(tab.path)));
-  let number = 1;
-  while (used.has(pathKey(`file${number}.html`))) number++;
-  return `file${number}.html`;
-}
-function restoredProject(saved) {
-  const next = {...DEFAULTS};
-  if (typeof saved?.path === 'string' && saved.path.trim()) next.path = saved.path;
-  for (const language of LANGUAGES) if (typeof saved?.[language] === 'string') next[language] = saved[language];
-  if (LANGUAGES.includes(saved?.active)) next.active = saved.active;
-  if (['responsive','tablet','mobile'].includes(saved?.viewport)) next.viewport = saved.viewport;
-  if (Number.isFinite(saved?.split)) next.split = Math.max(25, Math.min(75, saved.split));
-  return next;
-}
-let projects = [project], projectIndex = 0;
-const previewTitles = new WeakMap();
 try {
-  const saved = JSON.parse(localStorage.getItem(WORKSPACE_KEY));
-  if (Array.isArray(saved?.projects) && saved.projects.length) {
-    if (saved.projects.some(tab => !tab || LANGUAGES.some(name => typeof tab[name] !== 'string'))) throw Error('Invalid workspace.');
-    projects = saved.projects.map(restoredProject);
-    projectIndex = Number.isInteger(saved.activeProject) && saved.activeProject >= 0 && saved.activeProject < projects.length ? saved.activeProject : 0;
-    project = projects[projectIndex];
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  if (saved && validFiles(saved.files)) {
+    project.files = saved.files;
+    project.current = Number.isInteger(saved.current) && saved.current >= 0 && saved.current < saved.files.length ? saved.current : 0;
+    if (Number.isFinite(saved.split)) project.split = Math.max(25,Math.min(75,saved.split));
+  } else {
+    const old = JSON.parse(localStorage.getItem('html-terminal-project-v1'));
+    if (typeof old?.html === 'string') project.files[0].content = old.html;
   }
 } catch { saveError = true; }
-const usedPaths = new Set();
-for (const tab of projects) {
-  tab.path = availablePath(tab.path, usedPaths);
-  usedPaths.add(pathKey(tab.path));
-}
-function renderProjectTabs() {
-  $('preview-tabs').replaceChildren(...projects.map((tab, index) => {
-    const item = document.createElement('div'); item.className = 'preview-tab-item'; item.setAttribute('role','presentation');
-    const button = document.createElement('button');
-    button.type = 'button'; button.id = `preview-tab-${index}`; button.className = 'browser-tab';
-    button.setAttribute('role','tab'); button.setAttribute('aria-controls','preview-stage');
-    button.setAttribute('aria-selected', String(index === projectIndex)); button.tabIndex = index === projectIndex ? 0 : -1;
-    const title = previewTitles.get(tab) || new DOMParser().parseFromString(tab.html,'text/html').title.trim() || tab.path.split(/[\\/]/).pop() || tab.path;
-    const label = document.createElement('span'); label.textContent = title;
-    if (index === projectIndex) { label.id = 'preview-title'; label.setAttribute('aria-live','polite'); }
-    button.title = title; button.append(label);
-    button.onclick = () => { selectProject(index); $(`preview-tab-${index}`).focus(); };
-    button.onkeydown = e => {
-      if (e.key === 'Delete') { e.preventDefault(); requestCloseProject(index); return; }
-      if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
-      e.preventDefault();
-      const next = e.key === 'Home' ? 0 : e.key === 'End' ? projects.length - 1 : (index + (e.key === 'ArrowLeft' ? -1 : 1) + projects.length) % projects.length;
-      selectProject(next); $(`preview-tab-${next}`).focus();
-    };
-    const close = document.createElement('button'); close.type = 'button'; close.className = 'close-preview-tab';
-    close.setAttribute('aria-label', `Close ${tab.path}`); close.title = `Close ${tab.path}`;
-    close.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-    close.onclick = () => requestCloseProject(index);
-    item.append(button, close); return item;
-  }));
-  updatePreviewPath();
-  $('preview-stage').setAttribute('aria-labelledby', `preview-tab-${projectIndex}`);
-  $(`preview-tab-${projectIndex}`).scrollIntoView?.({block:'nearest', inline:'nearest'});
-}
-function selectProject(index, fragment = '') {
-  if (index === projectIndex || !projects[index]) return;
-  project[active] = readCode(); persist(); clearTimeout(previewTimer);
-  previewFragment = fragment;
-  projectIndex = index; project = projects[index];
-  for (const language of LANGUAGES) delete viewStates[language];
-  replaceProject(project, project.active, false);
-}
-$('new').onclick = () => {
-  project[active] = readCode(); persist(); clearTimeout(previewTimer);
-  previewFragment = '';
-  projectIndex = projects.length;
-  project = {...DEFAULTS, path:nextFilePath(), html:'', css:'', javascript:'', viewport:project.viewport, split:project.split};
-  projects.push(project);
-  for (const language of LANGUAGES) delete viewStates[language];
-  replaceProject(project,'html');
-};
-let pendingCloseProject = null;
-function requestCloseProject(index) {
-  if (!projects[index]) return;
-  pendingCloseProject = projects[index];
-  $('close-tab-name').textContent = pendingCloseProject.path;
-  $('close-tab-dialog').showModal();
-}
-$('cancel-close-tab').onclick = () => $('close-tab-dialog').close();
-$('close-tab-dialog').addEventListener('close', () => { pendingCloseProject = null; });
-$('confirm-close-tab').onclick = () => {
-  const index = projects.indexOf(pendingCloseProject);
-  if (index < 0) { $('close-tab-dialog').close(); return; }
-  project[active] = readCode();
-  const closingActive = index === projectIndex;
-  if (closingActive) clearTimeout(previewTimer);
-  projects.splice(index, 1);
-  if (!projects.length) projects.push({...DEFAULTS, html:'', css:'', javascript:''});
-  if (closingActive) {
-    projectIndex = Math.min(index, projects.length - 1); project = projects[projectIndex];
-    for (const language of LANGUAGES) delete viewStates[language];
-    replaceProject(project, project.active, false);
-  } else {
-    if (index < projectIndex) projectIndex--;
-    renderProjectTabs(); persist();
+project.openFiles = project.files.map(file => file.path);
+const collapsedFolders = new Set();
+let explorerSignature = null;
+let draggedFile = null;
+function clearDropTargets() { for (const element of document.querySelectorAll('.drop-target')) element.classList.remove('drop-target'); }
+function moveFile(file,folder) {
+  const path = folder + file.path.split('/').pop();
+  if (path === file.path) return;
+  if (project.files.some(other => other !== file && other.path.toLowerCase() === path.toLowerCase())) {
+    status('This folder already contains a file with that name.',true); return;
   }
-  $('close-tab-dialog').close();
-  $(`preview-tab-${projectIndex}`).focus();
-};
-function updatePreviewPath() {
-  $('preview-path').textContent = project.path;
-  $('preview-path').title = project.path + ' · Edit file path';
-  $('preview-path').hidden = false;
-  $('preview-path-input').hidden = true;
+  saveCurrent();
+  project.openFiles = project.openFiles.map(open => open === file.path ? path : open);
+  file.path = path;
+  if (folder) collapsedFolders.delete(folder);
+  renderTabs(); persist(); renderPreview();
 }
-$('preview-path').onclick = () => {
-  $('preview-path-input').value = project.path;
-  $('preview-path').hidden = true; $('preview-path-input').hidden = false;
-  $('preview-path-input').focus(); $('preview-path-input').select();
-};
-function savePreviewPath() {
-  if ($('preview-path-input').hidden) return;
-  const value = $('preview-path-input').value.trim();
-  if (value) {
-    const path = normalizedPath(/\.html?$/i.test(value) ? value : value + (/[\\/]$/.test(value) ? 'index.html' : '.html'));
-    if (projects.some((tab,index) => index !== projectIndex && pathKey(tab.path) === pathKey(path))) {
-      updatePreviewPath(); status('This file path is already used by another tab.', true); return;
-    }
-    project.path = path;
-  }
-  renderProjectTabs(); persist(); renderPreview();
-}
-$('preview-path-input').onblur = savePreviewPath;
-$('preview-path-input').onkeydown = e => {
-  if (e.key === 'Enter') { e.preventDefault(); savePreviewPath(); $('preview-path').focus(); }
-  if (e.key === 'Escape') { e.preventDefault(); updatePreviewPath(); $('preview-path').focus(); }
-};
-function status(message, error = false) { $('status').textContent = message; $('status').className = error ? 'error' : ''; }
-function persist() {
-  projects[projectIndex] = project;
-  try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify({projects, activeProject:projectIndex})); saveError = false; status('Saved.'); }
-  catch { saveError = true; status('Could not save locally. Download your project to keep a copy.', true); }
-}
-function readCode() { return editor ? editor.getValue() : $('code').value; }
-function changed() {
-  project[active] = readCode(); persist();
-  clearTimeout(previewTimer); previewTimer = setTimeout(renderPreview, 300);
-}
-function switchLanguage(language, focus = true) {
-  if (!LANGUAGES.includes(language)) return;
-  project[active] = readCode(); active = project.active = language;
-  for (const name of LANGUAGES) {
-    $(`${name}-tab`).setAttribute('aria-selected', String(name === active));
-    $(`${name}-tab`).tabIndex = name === active ? 0 : -1;
-  }
-  $('editor-panel').setAttribute('aria-labelledby', `${active}-tab`);
-  $('code').setAttribute('aria-label', `${active === 'javascript' ? 'JavaScript' : active.toUpperCase()} code`);
-  if (editor) {
-    if (editor.getModel()) viewStates[editor.getModel().getLanguageId()] = editor.saveViewState();
-    editor.setModel(models[active]);
-    if (viewStates[active]) editor.restoreViewState(viewStates[active]);
-    editor.updateOptions({ariaLabel: $('code').getAttribute('aria-label')});
-    if (focus) editor.focus();
-  } else { $('code').value = project[active]; if (focus) $('code').focus(); }
-  persist();
-}
-const viewStates = {};
-for (const language of LANGUAGES) {
-  const tab = $(`${language}-tab`);
-  tab.onclick = () => switchLanguage(language);
-  tab.onkeydown = e => {
-    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
-    e.preventDefault();
-    const index = LANGUAGES.indexOf(language);
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? 2 : (index + (e.key === 'ArrowLeft' ? -1 : 1) + 3) % 3;
-    switchLanguage(LANGUAGES[next], false); $(`${LANGUAGES[next]}-tab`).focus();
+function dropFolder(element,folder) {
+  element.ondragover = event => {
+    if (!draggedFile) return;
+    event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move';
+    clearDropTargets(); element.classList.add('drop-target');
+  };
+  element.ondragleave = event => { if (!element.contains(event.relatedTarget)) element.classList.remove('drop-target'); };
+  element.ondrop = event => {
+    if (!draggedFile) return;
+    event.preventDefault(); event.stopPropagation(); clearDropTargets();
+    moveFile(draggedFile,folder); draggedFile = null;
   };
 }
+dropFolder($('explorer'),'');
+dropFolder(document.querySelector('.explorer-heading'),'');
+document.querySelector('.explorer-heading').title = 'Drop a file here to move it to the root';
+function currentFile() { return project.files[project.current]; }
+function openFiles() { return project.openFiles.map(path => project.files.find(file => file.path === path)).filter(Boolean); }
+function renderExplorer() {
+  const signature = JSON.stringify(project.files.map(file => file.path));
+  if (signature === explorerSignature) {
+    for (const button of $('file-tree').querySelectorAll('.explorer-name')) button.setAttribute('aria-current',String(button.title === currentFile()?.path));
+    return;
+  }
+  explorerSignature = signature;
+  const root = {folders:new Map(),files:[]};
+  for (const file of project.files) {
+    const parts = file.path.split('/'); let folder = root;
+    for (const name of parts.slice(0,-1)) {
+      if (!folder.folders.has(name)) folder.folders.set(name,{folders:new Map(),files:[]});
+      folder = folder.folders.get(name);
+    }
+    folder.files.push(file);
+  }
+  function entries(folder,prefix = '') {
+    const nodes = [];
+    for (const [name,child] of [...folder.folders].sort(([a],[b]) => a.localeCompare(b))) {
+      const path = prefix+name+'/', details = document.createElement('details'); details.open = !collapsedFolders.has(path);
+      const summary = document.createElement('summary'); summary.textContent = name;
+      details.dataset.folder = path; dropFolder(details,path);
+      details.ontoggle = () => { if (!details.isConnected) return; if (details.open) collapsedFolders.delete(path); else collapsedFolders.add(path); };
+      details.append(summary,...entries(child,path)); nodes.push(details);
+    }
+    for (const file of [...folder.files].sort((a,b) => a.path.localeCompare(b.path))) {
+      const row = document.createElement('div'); row.className = 'explorer-file'; row.dataset.path = file.path;
+      row.draggable = true;
+      row.ondragstart = event => { draggedFile = file; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain',file.path); };
+      row.ondragend = () => { draggedFile = null; clearDropTargets(); };
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'explorer-name';
+      button.textContent = file.path.split('/').pop(); button.title = file.path;
+      button.setAttribute('aria-current',String(file === currentFile()));
+      button.onclick = () => selectFile(project.files.indexOf(file));
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'delete-file';
+      remove.textContent = '×'; remove.title = `Delete ${file.path}`; remove.setAttribute('aria-label',`Delete ${file.path}`);
+      remove.onclick = () => requestCloseFile(file);
+      row.append(button,remove); nodes.push(row);
+    }
+    return nodes;
+  }
+  $('file-tree').replaceChildren(...entries(root));
+}
+let explorerContext = {folder:'',file:null};
+let contextOrigin = null;
+function hideExplorerMenu(restoreFocus = false) {
+  $('explorer-menu').hidden = true;
+  if (restoreFocus && contextOrigin?.isConnected) contextOrigin.focus();
+}
+$('explorer').oncontextmenu = event => {
+  event.preventDefault();
+  const row = event.target.closest('.explorer-file');
+  const file = row ? project.files.find(file => file.path === row.dataset.path) : null;
+  const folder = file ? file.path.slice(0,file.path.lastIndexOf('/')+1) : event.target.closest('details[data-folder]')?.dataset.folder || '';
+  explorerContext = {folder,file}; contextOrigin = row?.querySelector('.explorer-name') || event.target.closest('summary') || $('toggle-explorer');
+  $('context-rename').hidden = !file;
+  $('context-delete').hidden = !file && !folder;
+  $('context-delete').textContent = file ? 'Delete file' : 'Delete folder';
+  const menu = $('explorer-menu'); menu.hidden = false;
+  const rect = contextOrigin.getBoundingClientRect();
+  menu.style.left = Math.max(8,Math.min(event.clientX || rect.left,innerWidth-menu.offsetWidth-8))+'px';
+  menu.style.top = Math.max(8,Math.min(event.clientY || rect.bottom,innerHeight-menu.offsetHeight-8))+'px';
+  $('context-new-file').focus();
+};
+$('context-new-file').onclick = () => { const folder = explorerContext.folder; hideExplorerMenu(); newFile(folder); };
+$('context-rename').onclick = () => {
+  const file = explorerContext.file; hideExplorerMenu();
+  const index = project.files.indexOf(file);
+  if (index >= 0) { selectFile(index); renameFile(); }
+};
+$('context-delete').onclick = () => {
+  const {file,folder} = explorerContext; hideExplorerMenu();
+  if (file) requestCloseFile(file);
+  else if (folder) requestDeleteFolder(folder);
+};
+$('explorer-menu').onkeydown = event => {
+  if (event.key === 'Escape') { event.preventDefault(); hideExplorerMenu(true); }
+  if (event.key === 'Tab') hideExplorerMenu();
+  if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+  event.preventDefault();
+  const buttons = [...$('explorer-menu').querySelectorAll('button')].filter(button => !button.hidden);
+  const index = buttons.indexOf(document.activeElement);
+  buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length-1 : (index+(event.key === 'ArrowDown' ? 1 : -1)+buttons.length)%buttons.length].focus();
+};
+document.addEventListener('pointerdown',event => { if (!$('explorer-menu').contains(event.target)) hideExplorerMenu(); });
+window.addEventListener('resize',() => hideExplorerMenu());
+document.addEventListener('scroll',() => hideExplorerMenu(),true);
+$('toggle-explorer').onclick = () => {
+  const hidden = !$('explorer').hidden; $('explorer').hidden = hidden;
+  $('workbench').classList.toggle('explorer-hidden',hidden);
+  $('toggle-explorer').setAttribute('aria-expanded',String(!hidden));
+};
+function language(file) { return /\.css$/i.test(file.path) ? 'css' : /\.js$/i.test(file.path) ? 'javascript' : 'html'; }
+function status(message, error = false) { $('status').textContent = message; $('status').className = error ? 'error' : ''; }
+function persist() {
+  if (!storageReady) return saveQueue;
+  if (!database) { status('Local storage unavailable. Download ZIP to keep your files.',true); return saveQueue; }
+  // Transactions enter the queue immediately and retain their own snapshot.
+  const snapshot = {...project,openFiles:[...project.openFiles],files:project.files.map(file => ({...file}))};
+  status('Saving…');
+  saveQueue = saveQueue.catch(() => {}).then(() => Workspace.save(database,snapshot)).then(() => {
+    saveError = false; status('Saved.');
+  }).catch(() => { saveError = true; status('Could not save locally. Download ZIP to keep your files.',true); });
+  return saveQueue;
+}
+function readCode() { return editor ? editor.getValue() : $('code').value; }
+function saveCurrent() { if (currentFile() && !currentFile().blob) currentFile().content = readCode(); }
+function changed() { saveCurrent(); persist(); clearTimeout(previewTimer); previewTimer = setTimeout(renderPreview,300); }
+function fileModel(file) {
+  if (!models.has(file)) {
+    const model = monaco.editor.createModel(file.content,language(file));
+    model.onDidChangeContent(() => { file.content = model.getValue(); if (file === currentFile()) changed(); });
+    models.set(file,model);
+  }
+  return models.get(file);
+}
+function renderTabs() {
+  $('file-tabs').replaceChildren(...openFiles().map(file => {
+    const index = project.files.indexOf(file);
+    const button = document.createElement('button'); button.type = 'button'; button.id = `file-tab-${index}`;
+    const filename = file.path.split('/').pop();
+    const characters = Array.from(filename);
+    button.textContent = characters.length > 20 ? characters.slice(0,19).join('')+'…' : filename;
+    button.setAttribute('aria-label',file.path); button.title = file.path; button.setAttribute('role','tab');
+    button.setAttribute('aria-controls','editor-panel'); button.setAttribute('aria-selected',String(index === project.current)); button.tabIndex = index === project.current ? 0 : -1;
+    button.onclick = () => selectFile(index);
+    button.onkeydown = e => {
+      if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+      e.preventDefault(); const opened = openFiles(), n = opened.length, position = opened.indexOf(file);
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? n-1 : (position+(e.key === 'ArrowLeft' ? -1 : 1)+n)%n;
+      selectFile(project.files.indexOf(opened[next]));
+      $(`file-tab-${project.current}`).focus();
+    };
+    const item = document.createElement('div'); item.className = 'file-tab-item'; item.setAttribute('role','presentation');
+    const close = document.createElement('button'); close.type = 'button'; close.className = 'close-file';
+    close.setAttribute('aria-label',`Close ${file.path}`); close.title = `Close ${file.path}`;
+    close.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+    close.onclick = () => closeTab(file);
+    item.append(button,close); return item;
+  }));
+  updateTabSelection(); renderExplorer();
+}
+function updateTabSelection() {
+  project.files.forEach((file,index) => {
+    const tab = $(`file-tab-${index}`); if (!tab) return; tab.setAttribute('aria-selected',String(index === project.current)); tab.tabIndex = index === project.current ? 0 : -1;
+    tab.parentElement.classList.toggle('selected',index === project.current);
+  });
+  $('editor-panel').setAttribute('aria-labelledby',`file-tab-${project.current}`);
+  $('code').setAttribute('aria-label',currentFile()?.path || 'Code');
+  if (!currentFile()) $('editor-panel').removeAttribute('aria-labelledby');
+  for (const button of $('file-tree').querySelectorAll('.explorer-name')) button.setAttribute('aria-current',String(button.title === currentFile()?.path));
+  $('download').disabled = !currentFile();
+}
+function selectFile(index, save = true) {
+  if (save) saveCurrent();
+  project.current = project.files[index] ? index : -1;
+  const file = currentFile();
+  const newlyOpened = file && !project.openFiles.includes(file.path);
+  if (newlyOpened) project.openFiles.push(file.path);
+  $('empty-editor').hidden = !!file;
+  if (!file) {
+    $('media-view').hidden = $('monaco').hidden = $('code').hidden = true;
+    $('media-view').replaceChildren(); editor?.setModel(null);
+    renderTabs(); persist(); renderPreview(); return;
+  }
+  $('media-view').hidden = !file.blob; $('monaco').hidden = !!file.blob || !editor; $('code').hidden = !!file.blob || !!editor;
+  $('media-view').replaceChildren();
+  if (file.blob) {
+    const kind = Workspace.mime(file.path).split('/')[0];
+    const media = document.createElement(kind === 'image' ? 'img' : kind);
+    media.src = assetURL(file); if (kind === 'image') media.alt = file.path; else media.controls = true;
+    const label = document.createElement('p'); label.textContent = `${file.path} · ${(file.blob.size/1024/1024).toFixed(2)} MB`;
+    $('media-view').append(media,label);
+  } else if (editor) { editor.setModel(fileModel(file)); editor.updateOptions({ariaLabel:file.path}); }
+  else $('code').value = file.content;
+  if (newlyOpened || $('file-tabs').children.length !== project.openFiles.length) renderTabs(); else updateTabSelection();
+  persist(); renderPreview();
+}
+function closeTab(file) {
+  saveCurrent();
+  const position = project.openFiles.indexOf(file.path);
+  project.openFiles = project.openFiles.filter(path => path !== file.path);
+  const next = file === currentFile() ? project.files.findIndex(f => f.path === project.openFiles[Math.min(position,project.openFiles.length-1)]) : project.current;
+  selectFile(next,false); renderTabs();
+  $(`file-tab-${project.current}`)?.focus();
+}
+let pendingCloseFile = null, pendingDeleteFolder = null;
+function requestCloseFile(file) {
+  saveCurrent();
+  if (file.blob ? file.blob.size === 0 : file.content.length === 0) { closeFile(file); return; }
+  pendingCloseFile = file; pendingDeleteFolder = null;
+  $('close-file-title').textContent = 'Delete file?';
+  $('confirm-close-file').textContent = 'Delete file';
+  $('delete-description').textContent = 'will permanently delete its content.';
+  $('close-file-name').textContent = file.path;
+  $('close-file-dialog').showModal();
+}
+$('cancel-close-file').onclick = () => $('close-file-dialog').close();
+$('close-file-dialog').addEventListener('close',() => { pendingCloseFile = null; pendingDeleteFolder = null; $(`file-tab-${project.current}`)?.focus(); });
+function requestDeleteFolder(folder) {
+  saveCurrent();
+  const files = project.files.filter(file => file.path.startsWith(folder));
+  if (!files.length) return;
+  if (files.every(file => file.blob ? file.blob.size === 0 : file.content.length === 0)) { deleteFiles(files); return; }
+  pendingCloseFile = null; pendingDeleteFolder = files;
+  $('close-file-title').textContent = 'Delete folder?';
+  $('close-file-name').textContent = folder;
+  $('delete-description').textContent = `will permanently delete all ${files.length} files inside, including subfolders.`;
+  $('confirm-close-file').textContent = 'Delete folder';
+  $('close-file-dialog').showModal();
+}
+function closeFile(file) { deleteFiles([file]); }
+function deleteFiles(files) {
+  const removed = files.filter(file => project.files.includes(file));
+  if (!removed.length) return;
+  saveCurrent(); clearTimeout(previewTimer);
+  const selected = currentFile(), paths = new Set(removed.map(file => file.path));
+  project.openFiles = project.openFiles.filter(path => !paths.has(path));
+  project.files = project.files.filter(file => !removed.includes(file));
+  if (!project.files.length) project.files.push({path:'file1.html',content:''});
+  const next = project.files.indexOf(selected);
+  selectFile(next >= 0 ? next : project.files.findIndex(file => file.path === project.openFiles.at(-1)),false);
+  for (const file of removed) { models.get(file)?.dispose(); models.delete(file); }
+  releaseUnusedAssets(); renderTabs();
+  if ($('close-file-dialog').open) $('close-file-dialog').close();
+  $(`file-tab-${project.current}`)?.focus();
+}
+$('confirm-close-file').onclick = () => pendingDeleteFolder ? deleteFiles(pendingDeleteFolder) : closeFile(pendingCloseFile);
+function renameFile() {
+  if (!currentFile()) return;
+  $('file-path').value = currentFile().path; $('file-path-error').textContent = '';
+  $('file-path').removeAttribute('aria-invalid');
+  $('rename-file-dialog').showModal(); $('file-path').focus(); $('file-path').select();
+}
+$('cancel-rename-file').onclick = () => $('rename-file-dialog').close();
+$('rename-file-dialog').addEventListener('close',() => $(`file-tab-${project.current}`)?.focus());
+$('rename-file-form').onsubmit = e => {
+  e.preventDefault();
+  const path = normalizePath($('file-path').value);
+  const error = !(currentFile().blob ? Workspace.mime(path) : Workspace.isText(path)) ? 'Use a supported extension for this file type.' : project.files.some((f,i) => i !== project.current && f.path.toLowerCase() === path.toLowerCase()) ? 'This file path already exists.' : '';
+  if (error) { $('file-path-error').textContent = error; $('file-path').setAttribute('aria-invalid','true'); $('file-path').focus(); return; }
+  saveCurrent();
+  project.openFiles = project.openFiles.map(old => old === currentFile().path ? path : old);
+  currentFile().path = path;
+  if (editor && !currentFile().blob) monaco.editor.setModelLanguage(fileModel(currentFile()),language(currentFile()));
+  renderTabs(); persist(); renderPreview(); $('rename-file-dialog').close();
+};
+function newFile(folder = '') {
+  let n = 1;
+  while (project.files.some(file => file.path.toLowerCase() === `${folder}file${n}.html`.toLowerCase())) n++;
+  $('new-file-path').value = `${folder}file${n}.html`;
+  $('new-file-error').textContent = ''; $('new-file-path').removeAttribute('aria-invalid');
+  $('new-file-dialog').showModal(); $('new-file-path').focus();
+  $('new-file-path').setSelectionRange(folder.length,$('new-file-path').value.length-5);
+}
+$('cancel-new-file').onclick = () => $('new-file-dialog').close();
+$('new-file-dialog').addEventListener('close',() => ($(`file-tab-${project.current}`) || $('new-file')).focus());
+$('new-file-form').onsubmit = event => {
+  event.preventDefault();
+  const path = normalizePath($('new-file-path').value);
+  const error = !Workspace.isText(path) ? 'Use an .html, .css, or .js extension.' : project.files.some(file => file.path.toLowerCase() === path.toLowerCase()) ? 'This file path already exists.' : '';
+  if (error) { $('new-file-error').textContent = error; $('new-file-path').setAttribute('aria-invalid','true'); $('new-file-path').focus(); return; }
+  saveCurrent();
+  const parts = path.split('/'); let folder = '';
+  for (const part of parts.slice(0,-1)) { folder += part+'/'; collapsedFolders.delete(folder); }
+  project.files.push({path,content:''}); selectFile(project.files.length-1,false);
+  $('new-file-dialog').close();
+};
+$('new-file').onclick = () => newFile();
 $('code').oninput = changed;
 $('code').onkeydown = e => {
   if (e.key === 'Tab') { e.preventDefault(); const input = e.target; input.setRangeText('  ', input.selectionStart, input.selectionEnd, 'end'); changed(); }
 };
 function clearConsole() { consoleLines = 0; $('console-output').replaceChildren(); $('console-count').textContent = ''; }
 $('clear-console').onclick = clearConsole;
-function previewBridge(token, fileURL, fragment) {
-  const scrollToFragment = hash => {
-    if (!hash) return;
-    let id;
-    try { id = decodeURIComponent(hash.slice(1)); } catch { return; }
-    const target = document.getElementById(id) || document.getElementsByName(id)[0];
-    target?.scrollIntoView();
-  };
-  document.addEventListener('DOMContentLoaded', () => scrollToFragment(fragment));
-  document.addEventListener('click', event => {
-    const link = event.target.closest?.('a[href]');
-    if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.hasAttribute('download')) return;
-    let url;
-    try {
-      const base = document.querySelector('base[href]')?.getAttribute('href');
-      url = new URL(link.getAttribute('href'), base ? new URL(base,fileURL) : fileURL);
-    } catch { return; }
-    if (url.origin !== new URL(fileURL).origin) return;
-    event.preventDefault();
-    if (url.pathname === new URL(fileURL).pathname && url.hash) { scrollToFragment(url.hash); return; }
-    parent.postMessage({type:'html-terminal-navigate',token,text:url.href}, '*');
-  });
+function previewBridge(token) {
   let previousTitle;
   const sendTitle = () => {
     if (document.title === previousTitle) return;
@@ -272,53 +378,95 @@ function previewBridge(token, fileURL, fragment) {
   window.addEventListener('unhandledrejection', e => send('error', [e.reason]));
 }
 function buildDocument(forPreview = false) {
-  const doc = new DOMParser().parseFromString(project.html, 'text/html');
+  const file = currentFile() || {path:'index.html',content:'<p>Open an HTML file to preview.</p>'};
+  const doc = new DOMParser().parseFromString(!file.blob && language(file) === 'html' ? file.content : '<p>Select an HTML file to preview.</p>', 'text/html');
+  const base = new URL(file.path.split('/').map(encodeURIComponent).join('/'),'https://html-terminal.invalid/');
+  const lookup = value => {
+    try { const url = new URL(value,base); return url.origin === base.origin ? project.files.find(f => f.path === decodeURIComponent(url.pathname.slice(1))) : null; } catch { return null; }
+  };
+  const resolveAsset = (value,relativeTo = base) => {
+    try { const url = new URL(value,relativeTo); const target = url.origin === base.origin && project.files.find(f => f.path === decodeURIComponent(url.pathname.slice(1)));
+      return target?.blob ? assetURL(target) + url.hash : value;
+    } catch { return value; }
+  };
+  const rewriteCSS = (text,relativeTo) => text.replace(/url\(\s*(['"]?)([^)'"\s]+)\1\s*\)/gi,(match,quote,value) => {
+    const resolved = resolveAsset(value,relativeTo); return resolved === value ? match : `url("${resolved}")`;
+  });
+  for (const element of doc.querySelectorAll('[src],[poster],[data]')) {
+    if (element.tagName === 'SCRIPT') continue;
+    for (const attr of ['src','poster','data']) if (element.hasAttribute(attr)) element.setAttribute(attr,resolveAsset(element.getAttribute(attr)));
+  }
+  for (const element of doc.querySelectorAll('[srcset]')) {
+    // Keep data URLs intact; file candidates can include spaces via %20.
+    if (!element.getAttribute('srcset').includes('data:')) element.setAttribute('srcset',element.getAttribute('srcset').split(',').map(candidate => {
+      const parts = candidate.trim().split(/\s+/); parts[0] = resolveAsset(parts[0]); return parts.join(' ');
+    }).join(', '));
+  }
+  for (const element of doc.querySelectorAll('[style]')) element.setAttribute('style',rewriteCSS(element.getAttribute('style'),base));
+  for (const style of doc.querySelectorAll('style')) style.textContent = rewriteCSS(style.textContent,base);
+  for (const link of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
+    const target = lookup(link.getAttribute('href'));
+    if (target && language(target) === 'css') {
+      const style = doc.createElement('style'); style.textContent = rewriteCSS(target.content,new URL(target.path.split('/').map(encodeURIComponent).join('/'),'https://html-terminal.invalid/')).replace(/<\/style/gi,'\\3C /style');
+      if (link.media) style.media = link.media;
+      link.replaceWith(style);
+    }
+  }
+  for (const script of doc.querySelectorAll('script[src]')) {
+    const target = lookup(script.getAttribute('src'));
+    if (target && language(target) === 'javascript') { script.removeAttribute('src'); script.textContent = target.content.replace(/<\/script/gi,'<\\/script'); }
+  }
   if (forPreview) setPreviewTitle(doc.title);
   if (!doc.querySelector('meta[charset]')) { const meta = doc.createElement('meta'); meta.setAttribute('charset','utf-8'); doc.head.prepend(meta); }
   if (!doc.querySelector('meta[name="viewport"]')) { const meta = doc.createElement('meta'); meta.name = 'viewport'; meta.content = 'width=device-width, initial-scale=1'; doc.head.append(meta); }
   if (forPreview) {
     const bridge = doc.createElement('script');
-    bridge.textContent = `(${previewBridge.toString()})(${JSON.stringify(previewToken)},${JSON.stringify(virtualFileURL(project.path))},${JSON.stringify(previewFragment)});`;
+    bridge.textContent = `(${previewBridge.toString()})(${JSON.stringify(previewToken)});`;
     doc.head.prepend(bridge);
-  }
-  if (project.css) {
-    const style = doc.createElement('style');
-    style.textContent = project.css.replace(/<\/style/gi, '\\3C /style'); doc.head.append(style);
-  }
-  if (project.javascript) {
-    const script = doc.createElement('script');
-    script.textContent = project.javascript.replace(/<\/script/gi, '<\\/script') + '\n//# sourceURL=terminal.js\n'; doc.body.append(script);
   }
   return '<!doctype html>\n' + doc.documentElement.outerHTML;
 }
-function renderPreview() {
-  clearTimeout(previewTimer); project[active] = readCode();
-  clearConsole(); previewToken = crypto.randomUUID ? crypto.randomUUID() : String(Math.random());
-  $('preview').srcdoc = buildDocument(true);
+function previewLoader(token) {
+  window.addEventListener('message',function receive(event) {
+    if (event.source !== parent || event.data?.type !== 'html-terminal-document' || event.data.token !== token) return;
+    window.removeEventListener('message',receive);
+    let html = event.data.html;
+    const urls = [];
+    for (const asset of event.data.assets) {
+      const url = URL.createObjectURL(asset.blob); urls.push(url); html = html.replaceAll(asset.url,url);
+    }
+    document.open(); document.write(html); document.close();
+    window.addEventListener('pagehide',() => urls.forEach(url => URL.revokeObjectURL(url)),{once:true});
+  });
+  parent.postMessage({type:'html-terminal-ready',token},'*');
 }
-$('refresh').onclick = () => { persist(); renderPreview(); };
-document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); $('refresh').click(); } });
+function renderPreview() {
+  clearTimeout(previewTimer); saveCurrent();
+  clearConsole(); previewToken = crypto.randomUUID ? crypto.randomUUID() : String(Math.random());
+  const html = buildDocument(true);
+  previewPayload = {type:'html-terminal-document',token:previewToken,html,assets:[...assetURLs].filter(([,url]) => html.includes(url)).map(([blob,url]) => ({blob,url}))};
+  $('preview').srcdoc = '<!doctype html><script>('+previewLoader.toString()+')('+JSON.stringify(previewToken)+');<\/script>';
+}
+function refreshPreview() { saveCurrent(); persist(); renderPreview(); }
+$('toggle-preview').onclick = () => {
+  const hidden = !$('preview-panel').hidden;
+  $('preview-panel').hidden = hidden; $('splitter').hidden = hidden;
+  $('workspace').classList.toggle('preview-hidden',hidden);
+  $('toggle-preview').setAttribute('aria-expanded',String(!hidden));
+  $('toggle-preview').setAttribute('aria-pressed',String(!hidden));
+  $('toggle-preview').title = $('toggle-preview').ariaLabel = hidden ? 'Show preview' : 'Hide preview';
+  if (!hidden) requestAnimationFrame(resizePreview);
+};
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); refreshPreview(); } });
 function setPreviewTitle(text) {
-  const title = text.trim().slice(0,1000) || project.path.split(/[\\/]/).pop() || project.path;
-  previewTitles.set(project, title);
-  $('preview').title = 'Live preview: ' + title;
+  const title = text.trim().slice(0,1000) || 'Untitled';
+  $('preview').title = title;
   $('preview-title').textContent = title; $('preview-title').title = title;
-  $('preview-title').parentElement.title = title;
 }
 window.addEventListener('message', e => {
-  if (e.source !== $('preview').contentWindow || e.data?.token !== previewToken || typeof e.data.text !== 'string') return;
-  if (e.data.type === 'html-terminal-navigate') {
-    let url;
-    try { url = new URL(e.data.text,virtualFileURL(project.path)); } catch { return; }
-    if (url.origin !== new URL(VIRTUAL_ROOT).origin) return;
-    let path;
-    try { path = decodeURIComponent(url.pathname); } catch { return; }
-    if (path.endsWith('/')) path += 'index.html';
-    const index = projects.findIndex(tab => pathKey(tab.path) === pathKey(path));
-    if (index < 0) { status('File not found: ' + normalizedPath(path),true); return; }
-    selectProject(index,url.hash);
-    return;
-  }
+  if (e.source !== $('preview').contentWindow || e.data?.token !== previewToken) return;
+  if (e.data.type === 'html-terminal-ready') { e.source.postMessage(previewPayload,'*'); return; }
+  if (typeof e.data.text !== 'string') return;
   if (e.data.type === 'html-terminal-title') { setPreviewTitle(e.data.text); return; }
   if (e.data.type !== 'html-terminal-console' || consoleLines >= 200) return;
   const level = ['error','warn','info','log'].includes(e.data.level) ? e.data.level : 'log';
@@ -334,8 +482,13 @@ function resizePreview() {
   device.style.width = width + 'px'; device.style.height = stage.clientHeight / Math.max(.01,scale) + 'px';
   device.style.transform = `scale(${scale})`; device.style.left = Math.max(0,(stage.clientWidth-width*scale)/2) + 'px';
 }
-$('viewport').value = project.viewport;
-$('viewport').onchange = e => { project.viewport = e.target.value; persist(); resizePreview(); };
+function updateViewportMenu() {
+  for (const button of document.querySelectorAll('[data-viewport]')) button.setAttribute('aria-checked',String(button.dataset.viewport === project.viewport));
+}
+for (const button of document.querySelectorAll('[data-viewport]')) button.onclick = () => {
+  project.viewport = button.dataset.viewport; updateViewportMenu(); persist(); resizePreview(); $('menu-toggle').focus();
+};
+updateViewportMenu();
 new ResizeObserver(resizePreview).observe($('preview-stage'));
 const verticalLayout = matchMedia('(max-width:760px)');
 function updateSplit(value, save = false) {
@@ -384,55 +537,82 @@ function download(filename, text, type) {
   const url = URL.createObjectURL(new Blob([text],{type})), link = document.createElement('a'); link.href = url; link.download = filename;
   document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url),1000);
 }
-$('download').onclick = () => { project[active] = readCode(); download(project.path.split(/[\\/]/).pop() || 'index.html',buildDocument(),'text/html;charset=utf-8'); };
-$('download-project').onclick = () => { project[active] = readCode(); download('project.json',JSON.stringify({format:'html-terminal',version:1,...project},null,2),'application/json'); };
-function replaceProject(next, language, focus = true) {
+$('download').onclick = () => { saveCurrent(); download(currentFile().path.split('/').pop(),currentFile().blob || currentFile().content,currentFile().blob?.type || (language(currentFile()) === 'html' ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8')); };
+$('download-project').onclick = async () => {
+  try { saveCurrent(); status('Preparing ZIP…'); const data = await Workspace.exportZIP(project); download('project.zip',data,'application/zip'); status('ZIP downloaded.'); }
+  catch (error) { status('Could not export ZIP: '+error.message,true); }
+};
+function replaceFiles(files) {
+  if (!validFiles(files)) throw Error('Invalid project files or duplicate paths.');
   clearTimeout(previewTimer);
-  if (editor) {
-    // Per-model listeners save after edits, so suppress them until all models are replaced.
-    replacing = true;
-    try { for (const name of LANGUAGES) models[name].setValue(next[name]); }
-    finally { replacing = false; }
-  }
-  const used = new Set(projects.filter((_,index) => index !== projectIndex).map(tab => pathKey(tab.path)));
-  project = {...project,...next,path:availablePath(next.path || project.path,used)};
-  if (!editor) $('code').value = project[active];
-  switchLanguage(language || active, focus);
-  $('viewport').value = project.viewport; updateSplit(project.split);
-  renderProjectTabs(); persist(); renderPreview(); resizePreview();
+  const oldModels = [...models.values()]; models.clear();
+  project.files = files; project.current = 0; project.openFiles = [files[0].path]; renderTabs(); selectFile(0,false);
+  oldModels.forEach(model => model.dispose()); releaseUnusedAssets();
 }
-let replacing = false;
+$('upload').onclick = () => $('media-files').click();
+$('media-files').onchange = async () => {
+  const files = [...$('media-files').files]; $('media-files').value = '';
+  try {
+    saveCurrent();
+    const additions = [], used = new Set(project.files.map(f => f.path.toLowerCase()));
+    for (const file of files) {
+      const type = Workspace.mime(file.name); if (!type) throw Error(`Unsupported media: ${file.name}`);
+      const folder = type.startsWith('image/') ? 'images' : type.startsWith('audio/') ? 'audio' : 'videos';
+      let path = `${folder}/${file.name}`, n = 2;
+      while (used.has(path.toLowerCase())) path = `${folder}/`+file.name.replace(/(\.[^.]+)$/,`-${n++}$1`);
+      used.add(path.toLowerCase()); additions.push({path,blob:new Blob([file],{type})});
+    }
+    project.files.push(...additions);
+    if (additions.length) { renderTabs(); selectFile(project.files.length-additions.length,false); await persist(); }
+  } catch (error) { status(error.message,true); }
+};
 $('open').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const file = $('file').files[0]; $('file').value = ''; if (!file) return;
   try {
-    const text = await file.text(), extension = file.name.split('.').pop().toLowerCase();
-    project[active] = readCode();
-    let next = {...project}, language;
-    if (extension === 'json') {
-      const data = JSON.parse(text);
-      if (data.format !== 'html-terminal' || data.version !== 1 || LANGUAGES.some(name => typeof data[name] !== 'string')) throw Error('Choose an HTML Terminal project file.');
-      for (const name of LANGUAGES) next[name] = data[name];
-      if (typeof data.path === 'string' && data.path.trim()) next.path = data.path;
-      language = LANGUAGES.includes(data.active) ? data.active : 'html';
-    } else if (extension === 'html' || extension === 'htm') { next = {...next,path:file.name,html:text,css:'',javascript:''}; language = 'html'; }
-    else if (extension === 'css' || extension === 'js') { language = extension === 'css' ? 'css' : 'javascript'; next[language] = text; }
-    else throw Error('Choose an HTML, CSS, JavaScript, or project JSON file.');
-    replaceProject(next,language);
+    saveCurrent();
+    if (/\.zip$/i.test(file.name)) { const files = await Workspace.importZIP(file); replaceFiles(files); return; }
+    const content = await Workspace.read(file,'text');
+    if (/\.json$/i.test(file.name)) {
+      const data = JSON.parse(content);
+      if (data.format !== 'html-terminal-files' || data.version !== 1 || !validFiles(data.files)) throw Error('Choose an HTML Terminal files project.');
+      replaceFiles(data.files);
+    } else {
+      if (!/\.(html?|css|js)$/i.test(file.name)) throw Error('Choose an HTML, CSS, JavaScript, ZIP, or project JSON file.');
+      let path = file.name, n = 2;
+      while (project.files.some(f => f.path.toLowerCase() === path.toLowerCase())) path = file.name.replace(/(\.[^.]+)$/,`-${n++}$1`);
+      project.files.push({path,content}); selectFile(project.files.length-1,false);
+    }
   } catch (error) { status(error.message,true); }
 };
-$('reset').onclick = () => {
-  if (!confirm('Delete all files and tabs and restore one default file? All current content will be lost. This cannot be undone.')) return;
-  clearTimeout(previewTimer); previewFragment = ''; pendingCloseProject = null;
-  project = {...DEFAULTS}; projects = [project]; projectIndex = 0;
-  for (const language of LANGUAGES) delete viewStates[language];
-  try { localStorage.removeItem(STORAGE_KEY); } catch {}
-  replaceProject(project,'html'); clearConsole();
+$('reset').onclick = () => $('reset-dialog').showModal();
+$('cancel-reset').onclick = () => $('reset-dialog').close();
+$('reset-dialog').addEventListener('close',() => $('menu-toggle').focus());
+$('confirm-reset').onclick = () => {
+  replaceFiles([{path:'file1.html',content:''}]); clearConsole();
+  $('reset-dialog').close();
 };
-// Textarea remains usable if the enhanced editor cannot load.
-$('code').value = project.html;
-renderProjectTabs();
-switchLanguage(project.active,false); renderPreview(); resizePreview();
+selectFile(project.current,false); resizePreview();
+$('workspace').inert = true; $('file-tabs').closest('.toolbar').inert = true;
+window.workspaceReady = (async () => {
+  try {
+    database = await Workspace.openDB();
+    const saved = await Workspace.load(database);
+    if (saved) {
+      if (!validFiles(saved.files)) throw Error('Stored workspace is invalid.');
+      const index = Number.isInteger(saved.current) && saved.current >= 0 && saved.current < saved.files.length ? saved.current : 0;
+      project.files = saved.files; project.current = index;
+      project.openFiles = Array.isArray(saved.openFiles) ? [...new Set(saved.openFiles)].filter(path => saved.files.some(f => f.path === path)) : saved.files.map(f => f.path);
+      if (!project.openFiles.includes(saved.files[index].path)) project.current = -1;
+      if (['responsive','tablet','mobile'].includes(saved.viewport)) project.viewport = saved.viewport;
+      updateViewportMenu();
+      if (Number.isFinite(saved.split)) updateSplit(saved.split);
+      renderTabs(); selectFile(project.current,false); resizePreview();
+    }
+    storageReady = true; await persist();
+  } catch (error) { storageReady = true; database = null; status('Local storage unavailable. Download ZIP to keep your files.',true); }
+  finally { $('workspace').inert = false; $('file-tabs').closest('.toolbar').inert = false; }
+})();
 if (saveError) status('Could not read or save local data. Download your project to keep a copy.',true);
 const loader = document.createElement('script'); loader.src = 'vendor/monaco/vs/loader.js';
 let editorTimeout;
@@ -445,13 +625,11 @@ loader.onload = () => {
     try {
       clearTimeout(editorTimeout);
       if (window.emmetMonaco) { emmetMonaco.emmetHTML(monaco); emmetMonaco.emmetCSS(monaco); }
-      for (const language of LANGUAGES) models[language] = monaco.editor.createModel(project[language],language,monaco.Uri.parse(`file:///project/${language === 'javascript' ? 'script.js' : language === 'css' ? 'style.css' : 'index.html'}`));
       $('monaco').hidden = false;
-      editor = monaco.editor.create($('monaco'),{model:models[active],theme:'vs-dark',automaticLayout:true,fontSize:15,lineHeight:25,fontFamily:'Menlo, Monaco, monospace',minimap:{enabled:false},tabSize:2,insertSpaces:true,padding:{top:16,bottom:16},scrollBeyondLastLine:false,lineNumbersMinChars:3,wordWrap:'on',renderLineHighlight:'none',matchBrackets:'never',occurrencesHighlight:'off',selectionHighlight:false,ariaLabel:$('code').getAttribute('aria-label'),tabCompletion:'on',quickSuggestions:true,unicodeHighlight:{ambiguousCharacters:false,invisibleCharacters:false,nonBasicASCII:false}});
-      for (const language of LANGUAGES) models[language].onDidChangeContent(() => { if (!replacing) { project[language] = models[language].getValue(); if (language === active) changed(); } });
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => $('refresh').click());
-      $('code').hidden = true; $('editor-status').textContent = '';
-    } catch { editor?.dispose(); editor = null; $('monaco').hidden = true; $('code').hidden = false; $('code').value = project[active]; fallbackEditor(); }
+      editor = monaco.editor.create($('monaco'),{model:!currentFile() || currentFile().blob ? null : fileModel(currentFile()),theme:'vs-dark',automaticLayout:true,fontSize:15,lineHeight:25,fontFamily:'Menlo, Monaco, monospace',minimap:{enabled:false},tabSize:2,insertSpaces:true,padding:{top:16,bottom:16},scrollBeyondLastLine:false,lineNumbersMinChars:3,wordWrap:'on',renderLineHighlight:'none',occurrencesHighlight:'off',selectionHighlight:false,matchBrackets:'never',ariaLabel:currentFile()?.path || 'Code',tabCompletion:'on'});
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => refreshPreview());
+      selectFile(project.current,false); $('editor-status').textContent = '';
+    } catch { editor?.dispose(); editor = null; $('monaco').hidden = true; $('code').hidden = false; $('code').value = currentFile()?.content || ''; selectFile(project.current,false); fallbackEditor(); }
   },fallbackEditor);
 };
 editorTimeout = setTimeout(fallbackEditor,12000); document.head.append(loader);
