@@ -228,6 +228,10 @@ loader.onload = () => {
         insertSpaces: true,
         scrollBeyondLastLine: false,
         wordWrap: 'off',
+        renderLineHighlight: 'none',
+        occurrencesHighlight: 'off',
+        selectionHighlight: false,
+        matchBrackets: 'never',
         ariaLabel: 'Python code',
         bracketPairColorization: {enabled: true},
         unicodeHighlight: {
