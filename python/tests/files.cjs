@@ -29,6 +29,18 @@ async function main(){
     const edit=text=>page.evaluate(text=>editor.setValue(text),text);
     const activate=name=>page.locator(`[data-path="${name}"] .explorer-name`).click();
     const run=async()=>{await page.locator('#run').click();await page.waitForFunction(()=>!busy,{},{timeout:30000});};
+    // Built-in functions complete automatically with call snippets and descriptions.
+    const builtin=name=>page.locator('.suggest-widget.visible .monaco-list-row').filter({has:page.locator('.label-name').filter({hasText:new RegExp('^'+name+'$')})}).first();
+    await edit('');await page.evaluate(()=>editor.focus());
+    await page.locator('.monaco-editor textarea').pressSequentially('pri',{delay:80});await builtin('print').waitFor();
+    assert.ok((await builtin('print').textContent()).includes('print('));
+    await page.locator('.monaco-editor textarea').press('Enter');
+    assert.equal(await page.evaluate(()=>code.value),'print()');
+    await page.locator('.monaco-editor textarea').pressSequentially('"Autocomplete OK"');await page.locator('.monaco-editor textarea').press('Tab');await run();assert.equal(await page.locator('#output').textContent(),'Autocomplete OK\n');
+    await edit('le()');await page.evaluate(()=>{editor.setPosition({lineNumber:1,column:3});editor.focus();});
+    await page.locator('.monaco-editor textarea').pressSequentially('n');await builtin('len').waitFor();await page.locator('.monaco-editor textarea').press('Enter');assert.equal(await page.evaluate(()=>code.value),'len()');
+    await edit('');await page.evaluate(()=>editor.focus());await page.locator('.monaco-editor textarea').pressSequentially('sor',{delay:80});await builtin('sorted').waitFor();
+    await page.locator('.monaco-editor textarea').press('Escape');
     await page.locator('#new-file').click();await page.locator('#path-cancel').click();assert.equal(await page.evaluate(()=>PythonFiles.snapshot().files.length),1);
     await create('helpers.py');await edit('def add(a, b):\n    return a + b\n');
     await activate('main.py');await edit('from helpers import add\nprint(add(2, 3))');await run();assert.equal(await page.locator('#output').textContent(),'5\n');

@@ -8,7 +8,7 @@ python3 -m http.server 8000
 
 Mở http://localhost:8000/python/ trong tab trình duyệt thông thường. Không mở trực tiếp `python/index.html` bằng `file://` hoặc trong preview iframe sandbox: origin `null` chặn Service Worker và Python Worker. Khi đưa lên GitHub Pages, trang nằm tại `/learn/python/`.
 
-- Monaco Editor: tô màu cú pháp Python, số dòng, tự thụt lề, đóng ngoặc, tìm/thay thế và gợi ý từ trong tệp. Chưa tích hợp Python language server để phân tích kiểu hoặc gợi ý thư viện.
+- Monaco Editor: tô màu cú pháp Python, số dòng, tự thụt lề, đóng ngoặc, tìm/thay thế và gợi ý từ trong tệp. Có autocomplete hàm dựng sẵn (`print`, `input`, `len`, `range`, `sorted`, …), chữ ký tham số, mô tả ngắn và snippet gọi hàm. Tab/Enter chọn gợi ý; Ctrl+Space mở thủ công. Rê chuột lên tên hàm xem mô tả. Chưa tích hợp Python language server để phân tích kiểu hoặc gợi ý phương thức/thư viện theo đối tượng.
 - Chạy bằng nút **Run** hoặc **Ctrl/⌘ + Enter**.
 - Khi `input()` được gọi, gõ dữ liệu ngay sau prompt trong console rồi nhấn Enter. Có thể nhập nhiều lần; Ctrl+D gửi EOF, Ctrl+C dừng chương trình.
 - Console sử dụng SharedArrayBuffer; service worker tự bật COOP/COEP. Khi mở lần đầu hoặc hard reload (Ctrl/⌘ + Shift + R), app tự điều hướng lại qua service worker để khôi phục console; tham số khởi tạo tạm được xóa khỏi URL khi thành công. Có giới hạn lần thử để tránh lặp vô hạn và không phụ thuộc sessionStorage. Phải mở bằng localhost hoặc HTTPS (hỗ trợ GitHub Pages).

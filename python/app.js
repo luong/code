@@ -212,6 +212,7 @@ loader.onload = () => {
     const container = $('monaco');
     container.hidden = false;
     try {
+      enablePythonBuiltins(monaco);
       editor = monaco.editor.create(container, {
         model: PythonFiles.current() ? fileModel(PythonFiles.current()) : null,
         theme: 'vs-dark',
@@ -228,6 +229,12 @@ loader.onload = () => {
         insertSpaces: true,
         scrollBeyondLastLine: false,
         wordWrap: 'off',
+        quickSuggestions: {other:true,comments:false,strings:false},
+        quickSuggestionsDelay: 100,
+        suggestOnTriggerCharacters: true,
+        tabCompletion: 'on',
+        acceptSuggestionOnEnter: 'on',
+        snippetSuggestions: 'inline',
         renderLineHighlight: 'none',
         occurrencesHighlight: 'off',
         selectionHighlight: false,
