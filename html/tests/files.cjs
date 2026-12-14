@@ -104,6 +104,8 @@ async function main() {
     const selectedBeforeContextDownload=await page.locator('[role=tab][aria-selected=true]').getAttribute('aria-label');
     await page.locator('[data-path="audio/tone.wav"]').click({button:'right'});
     const contextDownloadPromise=page.waitForEvent('download');
+    assert.equal(await page.locator('#context-new-file').isVisible(),false);
+    assert.equal(await page.locator('#context-new-folder').isVisible(),false);
     await page.locator('#context-download').click();
     const contextDownload=await contextDownloadPromise;
     assert.equal(contextDownload.suggestedFilename(),'tone.wav');

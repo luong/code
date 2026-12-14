@@ -67,7 +67,9 @@ async function main(){
     let pending=page.waitForEvent('download');await page.locator('#menu-toggle').click();await page.locator('#download').click();let download=await pending;assert.equal(download.suggestedFilename(),'main.py');assert.equal(fs.readFileSync(await download.path(),'utf8'),await page.evaluate(()=>code.value));
     await page.locator('.close-file[aria-label="Close helpers.py"]').click();
     await page.locator('[data-path="helpers.py"]').click({button:'right'});
-    pending=page.waitForEvent('download');await page.locator('#context-download').click();download=await pending;
+    pending=page.waitForEvent('download');assert.equal(await page.locator('#context-new-file').isVisible(),false);
+    assert.equal(await page.locator('#context-new-folder').isVisible(),false);
+    await page.locator('#context-download').click();download=await pending;
     assert.equal(download.suggestedFilename(),'helpers.py');
     assert.equal(fs.readFileSync(await download.path(),'utf8'),'def add(a, b):\n    return a + b\n');
     assert.equal(await page.locator('[role=tab][aria-selected=true]').getAttribute('aria-label'),'main.py');

@@ -137,6 +137,8 @@ $('explorer').oncontextmenu = event => {
   const file = row ? project.files.find(file => file.path === row.dataset.path) : null;
   const folder = file ? file.path.slice(0,file.path.lastIndexOf('/')+1) : event.target.closest('details[data-folder]')?.dataset.folder || '';
   explorerContext = {folder,file}; contextOrigin = row?.querySelector('.explorer-name') || event.target.closest('summary') || $('toggle-explorer');
+  $('context-new-file').hidden = !!file;
+  $('context-new-folder').hidden = !!file;
   $('context-rename').hidden = !file;
   $('context-download').hidden = !file;
   $('context-delete').hidden = !file && !folder;
@@ -145,7 +147,7 @@ $('explorer').oncontextmenu = event => {
   const rect = contextOrigin.getBoundingClientRect();
   menu.style.left = Math.max(8,Math.min(event.clientX || rect.left,innerWidth-menu.offsetWidth-8))+'px';
   menu.style.top = Math.max(8,Math.min(event.clientY || rect.bottom,innerHeight-menu.offsetHeight-8))+'px';
-  $('context-new-file').focus();
+  (file ? $('context-rename') : $('context-new-file')).focus();
 };
 $('context-new-file').onclick = () => { const folder = explorerContext.folder; hideExplorerMenu(); newFile(folder); };
 $('context-new-folder').onclick = () => {

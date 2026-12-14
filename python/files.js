@@ -128,8 +128,8 @@ window.PythonFiles = (() => {
   $('explorer').oncontextmenu=event=>{
     event.preventDefault();const row=event.target.closest('[data-path]'),file=row?state.files.find(file=>file.path===row.dataset.path):null;
     const folder=file?file.path.slice(0,file.path.lastIndexOf('/')+1):event.target.closest('[data-folder]')?.dataset.folder||'';menuContext={file,folder};
-    $('context-rename').hidden=!file;$('context-download').hidden=!file;$('context-delete').hidden=!file&&!folder;$('context-delete').textContent=file?'Delete file':'Delete folder';
-    const menu=$('explorer-menu');menu.hidden=false;const rect=event.target.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX||rect.left,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY||rect.bottom,innerHeight-menu.offsetHeight-8))+'px';$('context-new-file').focus();
+    $('context-new-file').hidden=!!file;$('context-new-folder').hidden=!!file;$('context-rename').hidden=!file;$('context-download').hidden=!file;$('context-delete').hidden=!file&&!folder;$('context-delete').textContent=file?'Delete file':'Delete folder';
+    const menu=$('explorer-menu');menu.hidden=false;const rect=event.target.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX||rect.left,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY||rect.bottom,innerHeight-menu.offsetHeight-8))+'px';(file?$('context-rename'):$('context-new-file')).focus();
   };
   $('context-new-file').onclick=()=>{hideMenu();fileDialog(null,menuContext.folder);};$('context-rename').onclick=()=>{hideMenu();fileDialog(menuContext.file);};
   $('context-new-folder').onclick=()=>{hideMenu();$('folder-path').value=menuContext.folder;$('folder-error').textContent='';$('folder-path').removeAttribute('aria-invalid');$('folder-dialog').showModal();$('folder-path').focus();};
