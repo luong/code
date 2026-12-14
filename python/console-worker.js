@@ -65,6 +65,10 @@ importlib.invalidate_caches()
     }
     if (python.FS.analyzePath(root).exists) removeTree(root);
     python.FS.mkdirTree(root);
+    for (const folder of data.folders || []) {
+      if (typeof folder !== 'string' || !folder.endsWith('/') || !valid(folder+'__folder__.py')) throw Error('Invalid project folder.');
+      python.FS.mkdirTree(root+'/'+folder);
+    }
     for (const file of files) {
       const path = root + '/' + file.path;
       python.FS.mkdirTree(path.slice(0,path.lastIndexOf('/')));

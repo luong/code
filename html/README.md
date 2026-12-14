@@ -28,3 +28,5 @@ Checks: with Playwright, fflate and Chrome installed, run `NODE_PATH=/path/to/no
 Supported uploads: PNG, JPG, GIF, WebP, SVG, AVIF, ICO, BMP; MP3, WAV, OGG, M4A, AAC, FLAC; MP4, WebM, MOV, OGV. Playback depends on browser codec support. CSS `url()`, HTML `src`, `srcset`, and video `poster` resolve workspace media; CSS `@import`, JavaScript module imports and URLs constructed dynamically in JavaScript are not bundled.
 
 Files → right-click a file → Download exports that exact file without opening it or changing the current tab.
+
+Files → right-click → New folder opens a dialog for a folder name or nested path (for example `assets/images/icons`). Empty folders persist across reloads and ZIP export/import. Right-click a folder to create files/subfolders within it or delete the entire subtree.

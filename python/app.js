@@ -438,7 +438,7 @@ function runNextTestCase() {
   card.querySelector('.case-status').textContent = 'Running…';
   $('test-summary').textContent = `Running ${testRun.index + 1} / ${testRun.cases.length}`;
   $('status').textContent = `Running test case ${testRun.index + 1}…`;
-  worker.postMessage({code:testRun.code, files:testRun.files, entry:testRun.entry, mode:testRun.mode, input:test.input});
+  worker.postMessage({code:testRun.code, files:testRun.files, folders:testRun.folders, entry:testRun.entry, mode:testRun.mode, input:test.input});
 }
 function finishTestCase(data) {
   const test = testRun.cases[testRun.index];

@@ -67,6 +67,28 @@ async function main(){
     await page.locator('#file').setInputFiles({name:'project.zip',mimeType:'application/zip',buffer:zip});await page.waitForFunction(()=>PythonFiles.snapshot().files.length===3);
     await page.locator('#io-mode').selectOption('console');await activate('main.py');await edit('while True:\n    pass');await page.locator('#run').click();await activate('helpers.py');assert.equal(await page.locator('#stop').isEnabled(),false);assert.equal(await page.locator('#run').isEnabled(),false);await activate('main.py');assert.equal(await page.locator('#stop').isEnabled(),true);await page.locator('#stop').click();assert.ok((await page.locator('#status').textContent()).includes('Stopped'));
     await activate('helpers.py');await activate('main.py');assert.equal(await page.locator('#run').isEnabled(),true);await edit('print("restarted")');await run();assert.equal(await page.locator('#output').textContent(),'restarted\n');
+    if (!await page.locator('#explorer').isVisible()) await page.locator('#toggle-explorer').click();
+    await page.locator('.explorer-heading').click({button:'right'});await page.locator('#context-new-folder').click();
+    await page.locator('#folder-path').fill('empty/inner');await page.locator('#folder-submit').click();
+    assert.equal(await page.locator('[data-folder="empty/inner/"]').count(),1);
+    await page.locator('[data-folder="empty/inner/"] > summary').click({button:'right'});await page.locator('#context-new-folder').click();
+    assert.equal(await page.locator('#folder-path').inputValue(),'empty/inner/');
+    await page.locator('#folder-path').fill('empty/inner/child');await page.locator('#folder-submit').click();
+    await page.locator('.explorer-heading').click({button:'right'});await page.locator('#context-new-folder').click();
+    await page.locator('#folder-path').fill('empty/inner/child');await page.locator('#folder-submit').click();
+    assert.ok((await page.locator('#folder-error').textContent()).includes('already exists'));await page.locator('#folder-cancel').click();
+
+    await page.reload();await page.waitForFunction(()=>editor!==null&&pythonReady,{},{timeout:60000});
+    if (!await page.locator('#explorer').isVisible()) await page.locator('#toggle-explorer').click();
+    assert.equal(await page.locator('[data-folder="empty/inner/child/"]').count(),1);
+    const folderZIPPromise=page.waitForEvent('download');await page.locator('#menu-toggle').click();await page.locator('#download-project').click();
+    const folderZIP=fs.readFileSync(await (await folderZIPPromise).path());
+    assert.ok(Object.hasOwn(unzipSync(folderZIP),'empty/inner/child/'));
+    await page.locator('[data-folder="empty/"] > summary').click({button:'right'});await page.locator('#context-delete').click();
+    assert.equal(await page.locator('[data-folder="empty/"]').count(),0);
+    await page.locator('#file').setInputFiles({name:'folders.zip',mimeType:'application/zip',buffer:folderZIP});
+    await page.locator('[data-folder="empty/inner/child/"]').waitFor();
+    await activate('main.py');await edit('import os\nprint(os.path.isdir("empty/inner/child"))');await run();assert.equal(await page.locator('#output').textContent(),'True\n');
     await page.locator('#menu-toggle').click();await page.locator('#reset').click();await page.locator('#reset-cancel').click();assert.equal(await page.evaluate(()=>PythonFiles.snapshot().files.length),3);
     await page.locator('#menu-toggle').click();await page.locator('#reset').click();await page.locator('#reset-confirm').click();assert.equal(await page.evaluate(()=>PythonFiles.snapshot().files.length),1);
     await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

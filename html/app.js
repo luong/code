@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'html-terminal-files-v1';
 const DEFAULT_HTML = '<!doctype html>\n<html>\n<head><title>My first page</title></head>\n<body><h1>Hello!</h1></body>\n</html>';
-let project = {files:[{path:'file1.html',content:DEFAULT_HTML}],current:0,viewport:'responsive',split:50};
+let project = {folders:[],files:[{path:'file1.html',content:DEFAULT_HTML}],current:0,viewport:'responsive',split:50};
 let previewPayload = null;
 let editor = null, previewTimer, previewToken = '', consoleLines = 0, saveError = false;
 const models = new Map();
@@ -31,6 +31,7 @@ function validFiles(files) {
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
   if (saved && validFiles(saved.files)) {
+    project.folders = ProjectFolders.list(saved.folders);
     project.files = saved.files;
     project.current = Number.isInteger(saved.current) && saved.current >= 0 && saved.current < saved.files.length ? saved.current : 0;
     if (Number.isFinite(saved.split)) project.split = Math.max(25,Math.min(75,saved.split));
@@ -47,7 +48,7 @@ function clearDropTargets() { for (const element of document.querySelectorAll('.
 function moveFile(file,folder) {
   const path = folder + file.path.split('/').pop();
   if (path === file.path) return;
-  if (project.files.some(other => other !== file && other.path.toLowerCase() === path.toLowerCase())) {
+  if (ProjectFolders.conflict(project.files,project.folders,path,false,file)) {
     status('This folder already contains a file with that name.',true); return;
   }
   saveCurrent();
@@ -75,13 +76,20 @@ document.querySelector('.explorer-heading').title = 'Drop a file here to move it
 function currentFile() { return project.files[project.current]; }
 function openFiles() { return project.openFiles.map(path => project.files.find(file => file.path === path)).filter(Boolean); }
 function renderExplorer() {
-  const signature = JSON.stringify(project.files.map(file => file.path));
+  const signature = JSON.stringify([project.files.map(file => file.path),project.folders]);
   if (signature === explorerSignature) {
     for (const button of $('file-tree').querySelectorAll('.explorer-name')) button.setAttribute('aria-current',String(button.title === currentFile()?.path));
     return;
   }
   explorerSignature = signature;
   const root = {folders:new Map(),files:[]};
+  for (const path of ProjectFolders.all(project.files,project.folders)) {
+    let node = root;
+    for (const part of path.split('/').filter(Boolean)) {
+      if (!node.folders.has(part)) node.folders.set(part,{folders:new Map(),files:[]});
+      node = node.folders.get(part);
+    }
+  }
   for (const file of project.files) {
     const parts = file.path.split('/'); let folder = root;
     for (const name of parts.slice(0,-1)) {
@@ -140,6 +148,20 @@ $('explorer').oncontextmenu = event => {
   $('context-new-file').focus();
 };
 $('context-new-file').onclick = () => { const folder = explorerContext.folder; hideExplorerMenu(); newFile(folder); };
+$('context-new-folder').onclick = () => {
+  const folder = explorerContext.folder; hideExplorerMenu();
+  $('folder-path').value = folder; $('folder-error').textContent = ''; $('folder-path').removeAttribute('aria-invalid');
+  $('folder-dialog').showModal(); $('folder-path').focus();
+};
+$('folder-cancel').onclick = () => $('folder-dialog').close();
+$('folder-form').onsubmit = event => {
+  event.preventDefault(); const name = normalizePath($('folder-path').value), path = name+'/';
+  const error = !name || /[\x00-\x1f]/.test(name) ? 'Enter a folder name or path.' : ProjectFolders.conflict(project.files,project.folders,path,true);
+  if (error) { $('folder-error').textContent = error; $('folder-path').setAttribute('aria-invalid','true'); return; }
+  project.folders = ProjectFolders.all([], [...project.folders,path]);
+  for (const folder of project.folders) if (path.startsWith(folder)) collapsedFolders.delete(folder);
+  renderExplorer(); persist(); $('folder-dialog').close();
+};
 $('context-rename').onclick = () => {
   const file = explorerContext.file; hideExplorerMenu();
   const index = project.files.indexOf(file);
@@ -177,7 +199,7 @@ function persist() {
   if (!storageReady) return saveQueue;
   if (!database) { status('Local storage unavailable. Download ZIP to keep your files.',true); return saveQueue; }
   // Transactions enter the queue immediately and retain their own snapshot.
-  const snapshot = {...project,openFiles:[...project.openFiles],files:project.files.map(file => ({...file}))};
+  const snapshot = {...project,folders:[...project.folders],openFiles:[...project.openFiles],files:project.files.map(file => ({...file}))};
   status('Saving…');
   saveQueue = saveQueue.catch(() => {}).then(() => Workspace.save(database,snapshot)).then(() => {
     saveError = false; status('Saved.');
@@ -281,9 +303,8 @@ $('close-file-dialog').addEventListener('close',() => { pendingCloseFile = null;
 function requestDeleteFolder(folder) {
   saveCurrent();
   const files = project.files.filter(file => file.path.startsWith(folder));
-  if (!files.length) return;
-  if (files.every(file => file.blob ? file.blob.size === 0 : file.content.length === 0)) { deleteFiles(files); return; }
-  pendingCloseFile = null; pendingDeleteFolder = files;
+  if (files.every(file => file.blob ? file.blob.size === 0 : file.content.length === 0)) { deleteFiles(files,folder); return; }
+  pendingCloseFile = null; pendingDeleteFolder = {files,folder};
   $('close-file-title').textContent = 'Delete folder?';
   $('close-file-name').textContent = folder;
   $('delete-description').textContent = `will permanently delete all ${files.length} files inside, including subfolders.`;
@@ -291,13 +312,14 @@ function requestDeleteFolder(folder) {
   $('close-file-dialog').showModal();
 }
 function closeFile(file) { deleteFiles([file]); }
-function deleteFiles(files) {
+function deleteFiles(files,folder = null) {
   const removed = files.filter(file => project.files.includes(file));
-  if (!removed.length) return;
+  if (!removed.length && !folder) return;
   saveCurrent(); clearTimeout(previewTimer);
   const selected = currentFile(), paths = new Set(removed.map(file => file.path));
   project.openFiles = project.openFiles.filter(path => !paths.has(path));
   project.files = project.files.filter(file => !removed.includes(file));
+  if (folder) project.folders = project.folders.filter(path => !path.startsWith(folder));
   if (!project.files.length) project.files.push({path:'file1.html',content:''});
   const next = project.files.indexOf(selected);
   selectFile(next >= 0 ? next : project.files.findIndex(file => file.path === project.openFiles.at(-1)),false);
@@ -306,7 +328,7 @@ function deleteFiles(files) {
   if ($('close-file-dialog').open) $('close-file-dialog').close();
   $(`file-tab-${project.current}`)?.focus();
 }
-$('confirm-close-file').onclick = () => pendingDeleteFolder ? deleteFiles(pendingDeleteFolder) : closeFile(pendingCloseFile);
+$('confirm-close-file').onclick = () => pendingDeleteFolder ? deleteFiles(pendingDeleteFolder.files,pendingDeleteFolder.folder) : closeFile(pendingCloseFile);
 function renameFile() {
   if (!currentFile()) return;
   $('file-path').value = currentFile().path; $('file-path-error').textContent = '';
@@ -319,7 +341,8 @@ $('rename-file-form').onsubmit = e => {
   e.preventDefault();
   const path = normalizePath($('file-path').value);
   const error = !(currentFile().blob ? Workspace.mime(path) : Workspace.isText(path)) ? 'Use a supported extension for this file type.' : project.files.some((f,i) => i !== project.current && f.path.toLowerCase() === path.toLowerCase()) ? 'This file path already exists.' : '';
-  if (error) { $('file-path-error').textContent = error; $('file-path').setAttribute('aria-invalid','true'); $('file-path').focus(); return; }
+  const pathError = error || ProjectFolders.conflict(project.files,project.folders,path,false,currentFile());
+  if (pathError) { $('file-path-error').textContent = pathError; $('file-path').setAttribute('aria-invalid','true'); $('file-path').focus(); return; }
   saveCurrent();
   project.openFiles = project.openFiles.map(old => old === currentFile().path ? path : old);
   currentFile().path = path;
@@ -340,7 +363,8 @@ $('new-file-form').onsubmit = event => {
   event.preventDefault();
   const path = normalizePath($('new-file-path').value);
   const error = !Workspace.isText(path) ? 'Use an .html, .css, or .js extension.' : project.files.some(file => file.path.toLowerCase() === path.toLowerCase()) ? 'This file path already exists.' : '';
-  if (error) { $('new-file-error').textContent = error; $('new-file-path').setAttribute('aria-invalid','true'); $('new-file-path').focus(); return; }
+  const pathError = error || ProjectFolders.conflict(project.files,project.folders,path);
+  if (pathError) { $('new-file-error').textContent = pathError; $('new-file-path').setAttribute('aria-invalid','true'); $('new-file-path').focus(); return; }
   saveCurrent();
   const parts = path.split('/'); let folder = '';
   for (const part of parts.slice(0,-1)) { folder += part+'/'; collapsedFolders.delete(folder); }
@@ -552,10 +576,13 @@ $('download-project').onclick = async () => {
   try { saveCurrent(); status('Preparing ZIP…'); const data = await Workspace.exportZIP(project); download('project.zip',data,'application/zip'); status('ZIP downloaded.'); }
   catch (error) { status('Could not export ZIP: '+error.message,true); }
 };
-function replaceFiles(files) {
+function replaceFiles(files,folders = []) {
+  folders = ProjectFolders.list(folders);
+  if (!files.length && folders.length) files = [{path:'file1.html',content:''}];
   if (!validFiles(files)) throw Error('Invalid project files or duplicate paths.');
   clearTimeout(previewTimer);
   const oldModels = [...models.values()]; models.clear();
+  project.folders = folders;
   project.files = files; project.current = 0; project.openFiles = [files[0].path]; renderTabs(); selectFile(0,false);
   oldModels.forEach(model => model.dispose()); releaseUnusedAssets();
 }
@@ -581,12 +608,12 @@ $('file').onchange = async () => {
   const file = $('file').files[0]; $('file').value = ''; if (!file) return;
   try {
     saveCurrent();
-    if (/\.zip$/i.test(file.name)) { const files = await Workspace.importZIP(file); replaceFiles(files); return; }
+    if (/\.zip$/i.test(file.name)) { const imported = await Workspace.importZIP(file); replaceFiles(imported.files,imported.folders); return; }
     const content = await Workspace.read(file,'text');
     if (/\.json$/i.test(file.name)) {
       const data = JSON.parse(content);
       if (data.format !== 'html-terminal-files' || data.version !== 1 || !validFiles(data.files)) throw Error('Choose an HTML Terminal files project.');
-      replaceFiles(data.files);
+      replaceFiles(data.files,data.folders);
     } else {
       if (!/\.(html?|css|js)$/i.test(file.name)) throw Error('Choose an HTML, CSS, JavaScript, ZIP, or project JSON file.');
       let path = file.name, n = 2;
@@ -611,6 +638,7 @@ window.workspaceReady = (async () => {
     if (saved) {
       if (!validFiles(saved.files)) throw Error('Stored workspace is invalid.');
       const index = Number.isInteger(saved.current) && saved.current >= 0 && saved.current < saved.files.length ? saved.current : 0;
+      project.folders = ProjectFolders.list(saved.folders);
       project.files = saved.files; project.current = index;
       project.openFiles = Array.isArray(saved.openFiles) ? [...new Set(saved.openFiles)].filter(path => saved.files.some(f => f.path === path)) : saved.files.map(f => f.path);
       if (!project.openFiles.includes(saved.files[index].path)) project.current = -1;

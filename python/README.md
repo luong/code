@@ -56,3 +56,5 @@ Cài Playwright, fflate và `pyodide@0.27.4`, rồi chạy `NODE_PATH=/path/to/n
 Files → right-click a file → Download exports that exact file without opening it or changing the current tab.
 
 Chạy thêm `PYTHON_NO_ISOLATION=1 NODE_PATH=/path/to/node_modules node python/tests/files.cjs` để kiểm tra host tĩnh không cấp COOP/COEP, service worker tự phục hồi, lỗi quyền storage và Retry console.
+
+Files → right-click → New folder opens a dialog for a folder name or nested path (for example `assets/images/icons`). Empty folders persist across reloads and ZIP export/import. Right-click a folder to create files/subfolders within it or delete the entire subtree.

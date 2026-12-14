@@ -1,7 +1,7 @@
 'use strict';
 window.PythonFiles = (() => {
   const $ = id => document.getElementById(id), key = 'python-terminal-files-v1';
-  let state = {files:[{path:'main.py',content:''}],open:['main.py'],current:'main.py'};
+  let state = {folders:[],files:[{path:'main.py',content:''}],open:['main.py'],current:'main.py'};
   let hooks = null, menuContext = null, pendingDelete = [], dragged = null, signature = '';
   const collapsed = new Set();
   const normalize = value => {
@@ -17,7 +17,7 @@ window.PythonFiles = (() => {
   try {
     const saved=JSON.parse(localStorage.getItem(key));
     if(saved && valid(saved.files)) {
-      state.files=saved.files; state.open=Array.isArray(saved.open)?[...new Set(saved.open)].filter(path=>saved.files.some(file=>file.path===path)):saved.files.map(file=>file.path);
+      state.folders=ProjectFolders.list(saved.folders);state.files=saved.files; state.open=Array.isArray(saved.open)?[...new Set(saved.open)].filter(path=>saved.files.some(file=>file.path===path)):saved.files.map(file=>file.path);
       state.current=state.open.includes(saved.current)?saved.current:state.open.at(-1)||null;
     } else state.files[0].content=localStorage.getItem('python-editor-code')||'';
   } catch {}
@@ -63,10 +63,11 @@ window.PythonFiles = (() => {
   }
   function reveal(path) {let prefix='';for(const part of path.split('/').slice(0,-1)){prefix+=part+'/';collapsed.delete(prefix);}}
   function renderTree() {
-    const next=JSON.stringify(state.files.map(file=>file.path));
+    const next=JSON.stringify([state.files.map(file=>file.path),state.folders]);
     if(signature===next) {for(const button of $('file-tree').querySelectorAll('.explorer-name'))button.setAttribute('aria-current',String(button.title===state.current));return;}
     signature=next;
     const root={folders:new Map(),files:[]};
+    for(const path of ProjectFolders.all(state.files,state.folders)){let node=root;for(const part of path.split('/').filter(Boolean)){if(!node.folders.has(part))node.folders.set(part,{folders:new Map(),files:[]});node=node.folders.get(part);}}
     for(const file of state.files){let node=root;for(const part of file.path.split('/').slice(0,-1)){if(!node.folders.has(part))node.folders.set(part,{folders:new Map(),files:[]});node=node.folders.get(part);}node.files.push(file);}
     function children(node,prefix='') {
       const result=[];
@@ -89,7 +90,7 @@ window.PythonFiles = (() => {
   function rename(file,path) {
     path=normalize(path);
     if(!validPath(path))return 'Use a .py filename or path.';
-    if(state.files.some(other=>other!==file && other.path.toLowerCase()===path.toLowerCase()))return 'This file path already exists.';
+    const conflict=ProjectFolders.conflict(state.files,state.folders,path,false,file);if(conflict)return conflict;
     saveCurrent();const old=file.path;file.path=path;state.open=state.open.map(p=>p===old?path:p);if(state.current===old)state.current=path;reveal(path);renderTabs();renderTree();hooks?.renamed?.(file);persist();return '';
   }
   let editingFile=null;
@@ -104,24 +105,25 @@ window.PythonFiles = (() => {
     let error='';
     if(editingFile)error=rename(editingFile,path);
     else if(!validPath(path))error='Use a .py filename or path.';
-    else if(state.files.some(file=>file.path.toLowerCase()===path.toLowerCase()))error='This file path already exists.';
+    else if(ProjectFolders.conflict(state.files,state.folders,path))error=ProjectFolders.conflict(state.files,state.folders,path);
     else {saveCurrent();state.files.push({path,content:''});reveal(path);activate(path,false);}
     if(error){$('path-error').textContent=error;$('file-path').setAttribute('aria-invalid','true');return;}
     $('path-dialog').close();
   };
   $('path-dialog').addEventListener('close',()=>($('file-tabs').querySelector('[aria-selected=true]')||$('new-file')).focus());
-  function removeFiles(files) {
+  function removeFiles(files,folder=null) {
     saveCurrent();const removed=files.filter(file=>state.files.includes(file)),paths=new Set(removed.map(file=>file.path));
+    if(folder)state.folders=state.folders.filter(path=>!path.startsWith(folder));
     state.files=state.files.filter(file=>!paths.has(file.path));state.open=state.open.filter(path=>!paths.has(path));
     if(!state.files.length)state.files=[{path:'main.py',content:''}];
     activate(paths.has(state.current)?state.open.at(-1):state.current,false);hooks?.removed?.(removed);renderTree();persist();
   }
-  function requestDelete(files,label) {
-    saveCurrent();if(!files.length)return;
-    if(files.every(file=>!file.content.length)){removeFiles(files);return;}
-    pendingDelete=files;$('delete-name').textContent=label;$('delete-description').textContent=`This permanently deletes ${files.length} file${files.length===1?'':'s'} and their contents.`;$('delete-dialog').showModal();
+  function requestDelete(files,label,folder=null) {
+    saveCurrent();if(!files.length&&!folder)return;
+    if(files.every(file=>!file.content.length)){removeFiles(files,folder);return;}
+    pendingDelete={files,folder};$('delete-name').textContent=label;$('delete-description').textContent=`This permanently deletes ${files.length} file${files.length===1?'':'s'} and their contents.`;$('delete-dialog').showModal();
   }
-  $('delete-cancel').onclick=()=>$('delete-dialog').close();$('delete-confirm').onclick=()=>{removeFiles(pendingDelete);$('delete-dialog').close();};$('delete-dialog').addEventListener('close',()=>{pendingDelete=[];});
+  $('delete-cancel').onclick=()=>$('delete-dialog').close();$('delete-confirm').onclick=()=>{removeFiles(pendingDelete.files,pendingDelete.folder);$('delete-dialog').close();};$('delete-dialog').addEventListener('close',()=>{pendingDelete=[];});
   function hideMenu() {$('explorer-menu').hidden=true;}
   $('explorer').oncontextmenu=event=>{
     event.preventDefault();const row=event.target.closest('[data-path]'),file=row?state.files.find(file=>file.path===row.dataset.path):null;
@@ -130,8 +132,16 @@ window.PythonFiles = (() => {
     const menu=$('explorer-menu');menu.hidden=false;const rect=event.target.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX||rect.left,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY||rect.bottom,innerHeight-menu.offsetHeight-8))+'px';$('context-new-file').focus();
   };
   $('context-new-file').onclick=()=>{hideMenu();fileDialog(null,menuContext.folder);};$('context-rename').onclick=()=>{hideMenu();fileDialog(menuContext.file);};
+  $('context-new-folder').onclick=()=>{hideMenu();$('folder-path').value=menuContext.folder;$('folder-error').textContent='';$('folder-path').removeAttribute('aria-invalid');$('folder-dialog').showModal();$('folder-path').focus();};
+  $('folder-cancel').onclick=()=>$('folder-dialog').close();
+  $('folder-form').onsubmit=event=>{
+    event.preventDefault();const name=normalize($('folder-path').value),folder=name+'/';
+    const error=!name||/[\x00-\x1f]/.test(name)?'Enter a folder name or path.':ProjectFolders.conflict(state.files,state.folders,folder,true);
+    if(error){$('folder-error').textContent=error;$('folder-path').setAttribute('aria-invalid','true');return;}
+    state.folders=ProjectFolders.all([],[...state.folders,folder]);reveal(folder+'file');renderTree();persist();$('folder-dialog').close();
+  };
   $('context-download').onclick=()=>{hideMenu();if(state.files.includes(menuContext.file))downloadFile(menuContext.file);};
-  $('context-delete').onclick=()=>{hideMenu();const {file,folder}=menuContext;requestDelete(file?[file]:state.files.filter(file=>file.path.startsWith(folder)),file?.path||folder);};
+  $('context-delete').onclick=()=>{hideMenu();const {file,folder}=menuContext;requestDelete(file?[file]:state.files.filter(file=>file.path.startsWith(folder)),file?.path||folder,file?null:folder);};
   $('explorer-menu').onkeydown=event=>{
     if(event.key==='Escape'||event.key==='Tab'){hideMenu();if(event.key==='Escape')$('toggle-explorer').focus();}
     if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();const buttons=[...$('explorer-menu').querySelectorAll('button')].filter(button=>!button.hidden),i=buttons.indexOf(document.activeElement);buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(i+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
@@ -143,7 +153,7 @@ window.PythonFiles = (() => {
   function downloadFile(file) {saveCurrent();if(file)download(file.path.split('/').pop(),file.content,'text/x-python;charset=utf-8');}
   $('download').onclick=()=>downloadFile(current());
   $('download-project').onclick=()=>{
-    saveCurrent();const files=Object.create(null);for(const file of state.files)files[file.path]=fflate.strToU8(file.content);
+    saveCurrent();const files=Object.create(null);for(const folder of state.folders)files[folder]=new Uint8Array();for(const file of state.files)files[file.path]=fflate.strToU8(file.content);
     fflate.zip(files,{level:0},(error,data)=>error?message('Unable to export ZIP.'):download('project.zip',data,'application/zip'));
   };
   $('open').onclick=()=>$('file').click();
@@ -152,8 +162,9 @@ window.PythonFiles = (() => {
     try {
       if(/\.zip$/i.test(file.name)) {
         const bytes=new Uint8Array(await file.arrayBuffer());const entries=await new Promise((resolve,reject)=>fflate.unzip(bytes,(error,data)=>error?reject(error):resolve(data)));
-        const files=Object.entries(entries).filter(([path])=>!path.endsWith('/')).map(([path,data])=>({path,content:fflate.strFromU8(data)}));if(!valid(files))throw Error('ZIP must contain valid .py files with unique paths.');
-        const old=state.files;state={files,open:[files[0].path],current:files[0].path};activate(state.current,false);hooks?.removed?.(old);
+        const folders=ProjectFolders.list(Object.keys(entries).filter(path=>path.endsWith('/')));
+        const files=Object.entries(entries).filter(([path])=>!path.endsWith('/')).map(([path,data])=>({path,content:fflate.strFromU8(data)}));if(!files.length&&folders.length)files.push({path:'main.py',content:''});if(!valid(files))throw Error('ZIP must contain valid .py files with unique paths.');
+        const old=state.files;state={folders,files,open:[files[0].path],current:files[0].path};activate(state.current,false);hooks?.removed?.(old);
       } else {
         if(!/\.py$/i.test(file.name))throw Error('Choose a .py file or project ZIP.');
         saveCurrent();let path=normalize(file.name),n=2;while(state.files.some(file=>file.path.toLowerCase()===path.toLowerCase()))path=file.name.replace(/\.py$/i,`-${n++}.py`);
@@ -161,7 +172,7 @@ window.PythonFiles = (() => {
       }
     } catch(error){message(error.message);}
   };
-  $('reset').onclick=()=>$('reset-dialog').showModal();$('reset-cancel').onclick=()=>$('reset-dialog').close();$('reset-confirm').onclick=()=>{const old=state.files;state={files:[{path:'main.py',content:''}],open:['main.py'],current:'main.py'};activate('main.py',false);hooks?.removed?.(old);$('reset-dialog').close();};
+  $('reset').onclick=()=>$('reset-dialog').showModal();$('reset-cancel').onclick=()=>$('reset-dialog').close();$('reset-confirm').onclick=()=>{const old=state.files;state={folders:[],files:[{path:'main.py',content:''}],open:['main.py'],current:'main.py'};activate('main.py',false);hooks?.removed?.(old);$('reset-dialog').close();};
   const closeProjectMenu=()=>{$('project-menu').hidden=true;$('menu-toggle').setAttribute('aria-expanded','false');};
   $('menu-toggle').onclick=()=>{const open=$('project-menu').hidden;$('project-menu').hidden=!open;$('menu-toggle').setAttribute('aria-expanded',String(open));};
   $('project-menu').onclick=event=>{if(event.target.closest('button'))closeProjectMenu();};
@@ -171,5 +182,5 @@ window.PythonFiles = (() => {
     if(event.key==='Tab')closeProjectMenu();
     if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();$('project-menu').hidden=false;$('menu-toggle').setAttribute('aria-expanded','true');const buttons=[...$('project-menu').querySelectorAll('button')].filter(button=>!button.disabled),i=buttons.indexOf(document.activeElement);buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(i+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
   };
-  return {current,changed,attach(callbacks){hooks=callbacks;activate(state.current,false);},snapshot(){saveCurrent();return {entry:state.current,files:state.files.map(file=>({...file}))};}};
+  return {current,changed,attach(callbacks){hooks=callbacks;activate(state.current,false);},snapshot(){saveCurrent();return {entry:state.current,folders:[...state.folders],files:state.files.map(file=>({...file}))};}};
 })();

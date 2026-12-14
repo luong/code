@@ -31,21 +31,22 @@ window.Workspace = (() => {
   }
   async function exportZIP(project) {
     const entries = Object.create(null);
+    for (const folder of ProjectFolders.list(project.folders)) entries[folder] = new Uint8Array();
     for (const file of project.files) entries[file.path] = file.blob ? new Uint8Array(await read(file.blob)) : fflate.strToU8(file.content);
     return new Promise((resolve,reject) => fflate.zip(entries,{level:0},(error,data) => error ? reject(error) : resolve(data)));
   }
   async function importZIP(blob) {
     const bytes = new Uint8Array(await read(blob));
     const entries = await new Promise((resolve,reject) => fflate.unzip(bytes,(error,data) => error ? reject(error) : resolve(data)));
-    const files = [];
+    const files = [], folders = [];
     for (const [path,data] of Object.entries(entries)) {
-      if (path.endsWith('/')) continue;
+      if (path.endsWith('/')) { ProjectFolders.list([path]); folders.push(path); continue; }
       if (path.startsWith('/') || path.includes('\\') || path.split('/').some(p => !p || p === '.' || p === '..')) throw Error('ZIP contains an invalid file path.');
       if (isText(path)) files.push({path,content:fflate.strFromU8(data)});
       else if (mime(path)) files.push({path,blob:new Blob([data],{type:mime(path)})});
       else throw Error(`Unsupported file in ZIP: ${path}`);
     }
-    return files;
+    return {files,folders};
   }
   return {mime,isText,read,openDB,load,save,exportZIP,importZIP};
 })();
