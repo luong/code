@@ -101,6 +101,14 @@ async function main() {
       assert.deepEqual(fs.readFileSync(await single.path()),Buffer.from(expected));
     }
     await page.locator('[data-path="pages/home.html"] .explorer-name').click();
+    const selectedBeforeContextDownload=await page.locator('[role=tab][aria-selected=true]').getAttribute('aria-label');
+    await page.locator('[data-path="audio/tone.wav"]').click({button:'right'});
+    const contextDownloadPromise=page.waitForEvent('download');
+    await page.locator('#context-download').click();
+    const contextDownload=await contextDownloadPromise;
+    assert.equal(contextDownload.suggestedFilename(),'tone.wav');
+    assert.deepEqual(fs.readFileSync(await contextDownload.path()),wav);
+    assert.equal(await page.locator('[role=tab][aria-selected=true]').getAttribute('aria-label'),selectedBeforeContextDownload);
     const downloadPromise=page.waitForEvent('download');
     await page.locator('#menu-toggle').click(); await page.locator('#download-project').click();
     const download=await downloadPromise;

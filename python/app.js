@@ -3,16 +3,21 @@ $('python-book').addEventListener('dblclick', () => {
   window.open('https://luong.github.io/x26/python/', '_blank', 'noopener,noreferrer');
 });
 const fallback = $('code');
+const supportedOrigin = ['http:','https:'].includes(location.protocol) && globalThis.origin !== 'null';
 let editor = null;
 // Keep the plain editor usable if the Monaco CDN is unavailable.
 const code = {
   get value() { return editor ? editor.getValue() : fallback.value; },
   set value(value) { if (editor) editor.setValue(value); else fallback.value = value; },
-  get selectionStart() { return editor ? editor.getModel().getOffsetAt(editor.getPosition()) : fallback.selectionStart; }
+  get selectionStart() { return editor ? editor.getModel()?.getOffsetAt(editor.getPosition()) || 0 : fallback.selectionStart; }
 };
-const initial = '';
-try { code.value = localStorage.getItem('python-editor-code') ?? initial; }
-catch { code.value = initial; }
+code.value = PythonFiles.current()?.content || '';
+const fileModels = new Map();
+let switchingFile = false;
+function fileModel(file) {
+  if (!fileModels.has(file)) fileModels.set(file,monaco.editor.createModel(file.content,'python'));
+  return fileModels.get(file);
+}
 let inputBuffer = null;
 let waitingForInput = false;
 let worker = null;
@@ -24,7 +29,7 @@ function showLoadState() {
   else if (!crossOriginIsolated) $('status').textContent = 'Initializing console…';
   else if (!busy) $('status').textContent = pythonReady && editorReady ? 'Ready' : pythonReady ? 'Loading editor…' : 'Loading Python…';
 }
-let busy = false;
+let busy = false, runningFile = null;
 let outputSize = 0;
 let testRun = null;
 let testCases = {predefined: [{input:'', expected:''}], file: [{input:'', expected:''}]};
@@ -36,8 +41,7 @@ try {
 } catch {}
 function update() {
   $('lines').textContent = Array.from({length: code.value.split('\n').length}, (_, i) => i + 1).join('\n');
-  try { localStorage.setItem('python-editor-code', code.value); }
-  catch { $('status').textContent = 'Unable to save locally.'; }
+  if (!switchingFile) PythonFiles.changed();
 }
 function append(value) {
   const room = 100000 - outputSize;
@@ -48,12 +52,18 @@ function append(value) {
   if (outputSize >= 100000) $('output').textContent += '\n[Output limited to 100,000 characters]';
   $('console').scrollTop = $('console').scrollHeight;
 }
+function updateRunButtons() {
+  $('run').disabled = !supportedOrigin || busy || !PythonFiles.current() || (!!worker && !pythonReady);
+  $('stop').disabled = !busy || runningFile !== PythonFiles.current();
+}
 function setBusy(value) {
+  if (value && !busy) runningFile = PythonFiles.current();
+  if (!value) runningFile = null;
   busy = value;
   if (!value) setWaiting(false);
-  $('run').disabled = value;
-  $('stop').disabled = !value;
+  updateRunButtons();
   $('io-mode').disabled = value;
+  $('retry-console').disabled = value;
   $('add-case').disabled = value;
   document.querySelectorAll('#test-cases textarea, #test-cases button').forEach(el => { el.disabled = value || (el.tagName === 'BUTTON' && $('test-cases').children.length === 1); });
 }
@@ -69,6 +79,7 @@ function setWaiting(value) {
   }
 }
 function createWorker() {
+  $('run').disabled = true;
   const instance = new Worker('console-worker.js');
   const failLoad = message => {
     clearTimeout(loadTimer);
@@ -86,7 +97,7 @@ function createWorker() {
       clearTimeout(loadTimer);
       loadErrors.delete('python');
       pythonReady = true;
-      $('run').disabled = busy;
+      updateRunButtons();
       showLoadState();
     }
     if (data.type === 'load-error') {
@@ -124,7 +135,7 @@ function createWorker() {
   return instance;
 }
 $('run').onclick = () => {
-  if (busy) return;
+  if (!supportedOrigin || busy || !PythonFiles.current()) return;
   if ($('io-mode').value === 'console' && (!crossOriginIsolated || typeof SharedArrayBuffer === 'undefined')) {
     $('status').textContent = 'Console is initializing. If it remains unavailable, reload the page using localhost or HTTPS.';
     return;
@@ -136,45 +147,16 @@ $('run').onclick = () => {
     worker ??= createWorker();
     if ($('io-mode').value !== 'console') { startTests(); return; }
     inputBuffer = new SharedArrayBuffer(65544);
-    worker.postMessage({code:code.value, inputBuffer, mode:'console'});
+    worker.postMessage({code:code.value, ...PythonFiles.snapshot(), inputBuffer, mode:'console'});
   }
   catch { abortTests('Error'); setBusy(false); $('status').textContent = 'Unable to start Python. Please try again.'; }
 };
-$('stop').onclick = () => {
+function stopRun() {
   worker?.terminate(); worker = null; pythonReady = false; abortTests('Stopped'); setBusy(false);
   append('\n[Program stopped]\n');
   $('status').textContent = 'Stopped. Python will restart on the next run.';
-};
-$('download').onclick = () => {
-  $('download-name').setCustomValidity('');
-  $('download-dialog').showModal();
-  $('download-name').focus();
-  $('download-name').select();
-};
-$('download-cancel').onclick = () => $('download-dialog').close();
-$('download-name').oninput = () => $('download-name').setCustomValidity('');
-$('download-form').onsubmit = event => {
-  event.preventDefault();
-  const name = $('download-name').value.trim().replace(/(?:\.py)+$/i, '').trim();
-  if (!name || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /^\.+$/.test(name)) {
-    $('download-name').setCustomValidity('Enter a file name without special characters such as / or \\.');
-    $('download-name').reportValidity();
-    return;
-  }
-  const url = URL.createObjectURL(new Blob([code.value], {type:'text/x-python;charset=utf-8'}));
-  const link = document.createElement('a'); link.href = url; link.download = name + '.py'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  $('download-dialog').close();
-};
-$('open').onclick = () => $('file').click();
-$('file').onchange = async event => {
-  const file = event.target.files[0];
-  if (file) {
-    try { code.value = await file.text(); update(); $('status').textContent = 'Opened ' + file.name; }
-    catch { $('status').textContent = 'Unable to read the file.'; }
-  }
-  event.target.value = '';
-};
+}
+$('stop').onclick = () => { if (busy && runningFile === PythonFiles.current()) stopRun(); };
 fallback.addEventListener('input', update);
 fallback.addEventListener('click', update);
 fallback.addEventListener('keyup', update);
@@ -187,6 +169,24 @@ fallback.addEventListener('keydown', event => {
 });
 document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); $('run').click(); }
+});
+PythonFiles.attach({
+  read: () => code.value,
+  show(file) {
+    switchingFile = true;
+    try {
+      if (editor) editor.setModel(file ? fileModel(file) : null);
+      else fallback.value = file?.content || '';
+      $('empty-editor').hidden = !!file;
+      $('monaco').hidden = !file || !editor;
+      fallback.hidden = !file || !!editor; $('lines').hidden = !file || !!editor;
+      fallback.setAttribute('aria-label',file?.path || 'Python code');
+      updateRunButtons();
+      update();
+    } finally { switchingFile = false; }
+  },
+  renamed() { fallback.setAttribute('aria-label',PythonFiles.current()?.path || 'Python code'); },
+  removed(files) { if (busy && files.includes(runningFile)) stopRun(); for (const file of files) { fileModels.get(file)?.dispose(); fileModels.delete(file); } }
 });
 update();
 
@@ -213,8 +213,7 @@ loader.onload = () => {
     container.hidden = false;
     try {
       editor = monaco.editor.create(container, {
-        value: fallback.value,
-        language: 'python',
+        model: PythonFiles.current() ? fileModel(PythonFiles.current()) : null,
         theme: 'vs-dark',
         automaticLayout: true,
         fontSize: 16,
@@ -237,6 +236,7 @@ loader.onload = () => {
           nonBasicASCII: false
         }
       });
+      container.hidden = !PythonFiles.current();
       fallback.hidden = true;
       $('lines').hidden = true;
       editor.onDidChangeModelContent(update);
@@ -286,73 +286,75 @@ $('console-input').addEventListener('keydown', event => {
     }
   }
 });
+function startPython() {
+  if (worker || !supportedOrigin) return;
+  try { worker = createWorker(); worker.postMessage({type:'init'}); }
+  catch { worker = null; updateRunButtons(); loadErrors.set('python','Unable to load Python. Check your connection and try again.'); showLoadState(); }
+}
+function consoleSetupFailed(message,error) {
+  const detail = error?.message ? ' '+error.message : '';
+  loadErrors.set('console',message+detail);
+  $('retry-console').hidden = false;
+  startPython(); showLoadState();
+}
+let consoleInitializing = false;
 async function prepareConsole() {
+  if (consoleInitializing) return;
+  if (!supportedOrigin) {
+    loadErrors.set('console','Python cannot run from a local HTML file or a sandboxed preview. Open this site through localhost or GitHub Pages in a regular browser tab.');
+    $('retry-console').hidden = true; updateRunButtons(); showLoadState(); return;
+  }
   const isolationParameter = '__python_console_init';
   if (crossOriginIsolated) {
-    // Recovery uses a fresh navigation so hard-reload's worker bypass is not inherited.
-    // Remove its temporary marker once this document has the isolation headers.
     const cleanURL = new URL(location.href);
     if (cleanURL.searchParams.has(isolationParameter)) {
-      cleanURL.searchParams.delete(isolationParameter);
-      history.replaceState(history.state, '', cleanURL);
+      cleanURL.searchParams.delete(isolationParameter); history.replaceState(history.state,'',cleanURL);
     }
-    $('status').textContent = 'Loading Python…';
-    try {
-      worker = createWorker();
-      worker.postMessage({type:'init'});
-    } catch (error) {
-      $('run').disabled = false;
-      $('status').textContent = 'Unable to load Python. Check your connection and try again.';
-    }
-    return;
+    loadErrors.delete('console'); $('retry-console').hidden = true;
+    $('status').textContent = 'Loading Python…'; startPython(); return;
   }
   if (!('serviceWorker' in navigator) || !isSecureContext) {
-    $('status').textContent = 'Open this page using localhost or HTTPS to use the console.';
-    return;
+    consoleSetupFailed('Open this page using localhost or HTTPS in a regular browser tab to use the console.');
+    $('retry-console').hidden = true; return;
   }
+  consoleInitializing = true; loadErrors.delete('console'); $('retry-console').hidden = true;
   $('status').textContent = 'Initializing console…';
-  let reloadScheduled = false;
-  let initializationTimer;
+  let finished = false, initializationTimer;
+  const cleanup = () => {
+    clearTimeout(initializationTimer); navigator.serviceWorker.removeEventListener('controllerchange',navigate); consoleInitializing = false;
+  };
+  const fail = (message,error) => { if (finished) return; finished = true; cleanup(); consoleSetupFailed(message,error); };
   const navigate = () => {
-    if (reloadScheduled) return;
-    reloadScheduled = true;
-    clearTimeout(initializationTimer);
-    navigator.serviceWorker.removeEventListener('controllerchange', navigate);
+    if (finished) return;
+    finished = true; cleanup();
     const nextURL = new URL(location.href);
-    const marker = /^(\d+):(\d+)$/.exec(nextURL.searchParams.get(isolationParameter) || '');
-    const elapsed = marker ? Date.now() - Number(marker[1]) : Infinity;
-    const attempts = elapsed >= 0 && elapsed < 60000 ? Number(marker[2]) : 0;
-    if (attempts >= 2) {
-      loadErrors.set('console', 'Unable to enable the console. Check browser service worker settings, then reload.');
-      showLoadState();
-      return;
-    }
-    // location.reload() can retain the bypass flag from Cmd/Ctrl+Shift+R.
-    // A different URL starts a normal navigation through the active worker.
-    // The URL marker limits retries without depending on sessionStorage.
-    nextURL.searchParams.set(isolationParameter, `${Date.now()}:${attempts + 1}`);
+    const marker = /^(\d+):(\d+)$/.exec(nextURL.searchParams.get(isolationParameter)||'');
+    const elapsed = marker ? Date.now()-Number(marker[1]) : Infinity;
+    const attempts = elapsed>=0 && elapsed<60000 ? Number(marker[2]) : 0;
+    if (attempts>=2) { consoleSetupFailed('The browser did not enable the console. Open this page in a regular browser tab and check service worker permissions.'); return; }
+    nextURL.searchParams.set(isolationParameter,`${Date.now()}:${attempts+1}`);
     location.replace(nextURL.href);
   };
   try {
-    initializationTimer = setTimeout(() => {
-      reloadScheduled = true;
-      navigator.serviceWorker.removeEventListener('controllerchange', navigate);
-      loadErrors.set('console', 'Console initialization timed out. Check your connection and reload the page.');
-      showLoadState();
-    }, 15000);
-    navigator.serviceWorker.addEventListener('controllerchange', navigate);
-    await navigator.serviceWorker.register('console-sw.js', {updateViaCache:'none'});
-    await navigator.serviceWorker.ready;
-    // An existing active worker may never emit controllerchange after Shift+Reload.
-    // Its ready promise is sufficient to start the recovery navigation.
-    navigate();
+    initializationTimer = setTimeout(()=>fail('Console initialization timed out. Check your connection, then Retry console.'),15000);
+    navigator.serviceWorker.addEventListener('controllerchange',navigate);
+    const registration = await navigator.serviceWorker.register(new URL('console-sw.js',location.href),{updateViaCache:'none'});
+    if (finished) return;
+    if (registration.active) navigate();
+    else { await navigator.serviceWorker.ready; navigate(); }
   } catch (error) {
-    clearTimeout(initializationTimer);
-    navigator.serviceWorker.removeEventListener('controllerchange', navigate);
-    loadErrors.set('console', 'Unable to initialize the console. Please reload the page.');
-    showLoadState();
+    // A cached active worker can still recover a hard reload if its update request failed.
+    try {
+      const registration = await navigator.serviceWorker.getRegistration(location.href);
+      if (registration?.active) { navigate(); return; }
+    } catch {}
+    fail(error?.name==='SecurityError' ? 'The browser blocked console initialization. Open the page in a regular browser tab and allow site storage.' : 'Unable to initialize the console.',error);
   }
 }
+$('retry-console').onclick = () => {
+  const url = new URL(location.href); url.searchParams.delete('__python_console_init'); history.replaceState(history.state,'',url);
+  prepareConsole();
+};
 prepareConsole();
 
 function sizeConsoleInput() {
@@ -423,7 +425,7 @@ function startTests() {
   const mode = $('io-mode').value;
   renderTestCases();
   setBusy(true);
-  testRun = {mode, code:code.value, index:0, cases:testCases[mode].map(test => ({...test, actual:'', console:'', length:0, truncated:false}))};
+  testRun = {mode, code:code.value, ...PythonFiles.snapshot(), index:0, cases:testCases[mode].map(test => ({...test, actual:'', console:'', length:0, truncated:false}))};
   runNextTestCase();
 }
 function runNextTestCase() {
@@ -432,7 +434,7 @@ function runNextTestCase() {
   card.querySelector('.case-status').textContent = 'Running…';
   $('test-summary').textContent = `Running ${testRun.index + 1} / ${testRun.cases.length}`;
   $('status').textContent = `Running test case ${testRun.index + 1}…`;
-  worker.postMessage({code:testRun.code, mode:testRun.mode, input:test.input});
+  worker.postMessage({code:testRun.code, files:testRun.files, entry:testRun.entry, mode:testRun.mode, input:test.input});
 }
 function finishTestCase(data) {
   const test = testRun.cases[testRun.index];

@@ -40,18 +40,50 @@ onmessage = async ({data}) => {
         return length;
       }, isatty:false});
     }
-    // Restore a predictable working directory even if a previous program changed it.
+    // Restore a fresh project filesystem for each run, including imported modules.
+    const root = '/home/pyodide/project';
+    const files = Array.isArray(data.files) ? data.files : [{path:'main.py',content:data.code}];
+    const valid = path => typeof path === 'string' && /\.py$/i.test(path) && !path.startsWith('/') && !path.includes('\\') && path.split('/').every(part => part && part !== '.' && part !== '..');
+    if (!files.every(file => valid(file.path) && typeof file.content === 'string') || !valid(data.entry || 'main.py')) throw Error('Invalid project files.');
+    python.runPython(`
+import sys, importlib
+for _name, _module in list(sys.modules.items()):
+    if str(getattr(_module, '__file__', '') or '').startswith('/home/pyodide/project/'):
+        del sys.modules[_name]
+sys.path[:] = [_path for _path in sys.path if not str(_path).startswith('/home/pyodide/project')]
+importlib.invalidate_caches()
+`);
     python.FS.chdir('/home/pyodide');
+    function removeTree(path) {
+      if (!python.FS.isDir(python.FS.lstat(path).mode)) { python.FS.unlink(path); return; }
+      for (const name of python.FS.readdir(path)) {
+        if (name === '.' || name === '..') continue;
+        const child = path + '/' + name;
+        if (python.FS.isDir(python.FS.lstat(child).mode)) removeTree(child); else python.FS.unlink(child);
+      }
+      python.FS.rmdir(path);
+    }
+    if (python.FS.analyzePath(root).exists) removeTree(root);
+    python.FS.mkdirTree(root);
+    for (const file of files) {
+      const path = root + '/' + file.path;
+      python.FS.mkdirTree(path.slice(0,path.lastIndexOf('/')));
+      python.FS.writeFile(path,file.content,{encoding:'utf8'});
+    }
+    const entryPath = root + '/' + (data.entry || 'main.py');
+    const workDir = entryPath.slice(0,entryPath.lastIndexOf('/'));
+    python.FS.chdir(workDir);
+    python.runPython(`import sys; sys.path[:0] = [${JSON.stringify(workDir)}, ${JSON.stringify(root)}]`);
     if (mode === 'file') {
       python.FS.writeFile('input.txt', data.input, {encoding:'utf8'});
       if (python.FS.analyzePath('output.txt').exists) python.FS.unlink('output.txt');
     }
-    const scope = python.toPy({__name__:'__main__'});
+    const scope = python.toPy({__name__:'__main__',__file__:entryPath});
     try { await python.runPythonAsync(data.code, {globals:scope}); }
     finally {
       scope.destroy();
       if (mode === 'file') {
-        const path = '/home/pyodide/output.txt';
+        const path = workDir + '/output.txt';
         if (python.FS.analyzePath(path).exists) {
           const size = python.FS.stat(path).size;
           const length = Math.min(size, 100000);
@@ -77,7 +109,7 @@ onmessage = async ({data}) => {
       let internalFrame = false;
       const visible = lines.filter(line => {
         const frame = line.match(/^\s*File "([^"]+)"/);
-        if (frame) internalFrame = !['<exec>', '<string>', '<stdin>'].includes(frame[1]);
+        if (frame) internalFrame = !['<exec>', '<string>', '<stdin>'].includes(frame[1]) && !frame[1].startsWith('/home/pyodide/project/');
         else if (line && !/^\s/.test(line)) internalFrame = false;
         return !internalFrame;
       });

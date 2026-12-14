@@ -26,3 +26,5 @@ Vendored dependencies: Monaco Editor **0.52.2** (`vendor/monaco/LICENSE`) emmet-
 Checks: with Playwright, fflate and Chrome installed, run `NODE_PATH=/path/to/node_modules node html/tests/files.cjs`. Set `CHROME_PATH` if needed. The test starts a local server and checks actual image/audio/video decoding, CSS/JS references, IndexedDB reload, ZIP bytes/paths, close dialogs and storage errors.
 
 Supported uploads: PNG, JPG, GIF, WebP, SVG, AVIF, ICO, BMP; MP3, WAV, OGG, M4A, AAC, FLAC; MP4, WebM, MOV, OGV. Playback depends on browser codec support. CSS `url()`, HTML `src`, `srcset`, and video `poster` resolve workspace media; CSS `@import`, JavaScript module imports and URLs constructed dynamically in JavaScript are not bundled.
+
+Files → right-click a file → Download exports that exact file without opening it or changing the current tab.

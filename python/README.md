@@ -6,20 +6,24 @@ Trong thư mục gốc dự án, chạy:
 python3 -m http.server 8000
 ```
 
-Mở http://localhost:8000/python/ trên trình duyệt. Khi đưa lên GitHub Pages, trang nằm tại `/learn/python/`.
+Mở http://localhost:8000/python/ trong tab trình duyệt thông thường. Không mở trực tiếp `python/index.html` bằng `file://` hoặc trong preview iframe sandbox: origin `null` chặn Service Worker và Python Worker. Khi đưa lên GitHub Pages, trang nằm tại `/learn/python/`.
 
 - Monaco Editor: tô màu cú pháp Python, số dòng, tự thụt lề, đóng ngoặc, tìm/thay thế và gợi ý từ trong tệp. Chưa tích hợp Python language server để phân tích kiểu hoặc gợi ý thư viện.
 - Chạy bằng nút **Run** hoặc **Ctrl/⌘ + Enter**.
 - Khi `input()` được gọi, gõ dữ liệu ngay sau prompt trong console rồi nhấn Enter. Có thể nhập nhiều lần; Ctrl+D gửi EOF, Ctrl+C dừng chương trình.
 - Console sử dụng SharedArrayBuffer; service worker tự bật COOP/COEP. Khi mở lần đầu hoặc hard reload (Ctrl/⌘ + Shift + R), app tự điều hướng lại qua service worker để khôi phục console; tham số khởi tạo tạm được xóa khỏi URL khi thành công. Có giới hạn lần thử để tránh lặp vô hạn và không phụ thuộc sessionStorage. Phải mở bằng localhost hoặc HTTPS (hỗ trợ GitHub Pages).
-- Nút **Stop** ngắt chương trình, kể cả vòng lặp vô hạn.
-- Mở tệp `.py`, tải mã thành `main.py`, tự lưu mã trong trình duyệt.
+- Nút **Stop** chỉ bật khi tab hiện tại là file đang chạy và ngắt được cả vòng lặp vô hạn. Chỉ có một chương trình chạy mỗi lúc; chuyển tab không đổi file của lần chạy đó. Xoá file đang chạy sẽ dừng chương trình.
+- Explorer và tab giống HTML Terminal: explorer mặc định ẩn khi mở/tải lại trang; bấm icon Files để hiện. Tab chỉ hiện tên file tối đa 20 ký tự, tooltip hiện đủ đường dẫn. Đóng tab giữ nguyên file.
+- Nút **+** hoặc Files → chuột phải → **New file** mở dialog nhập tên/đường dẫn `.py`. Chuột phải → **Rename** để đổi tên; kéo thả vào thư mục hoặc lên tiêu đề Files để move. Không đổi tên bằng nhấp đúp. Xoá file/thư mục bằng menu chuột phải, có custom dialog xác nhận nếu chứa code; file rỗng xoá ngay.
+- Menu ba gạch: Open thêm `.py` hoặc khôi phục project ZIP; Download file tải tab hiện tại; Download ZIP chứa toàn bộ project với đường dẫn thư mục; Reset có custom dialog. Code cũ tự chuyển vào `main.py`. File, tab đang mở và tab hiện tại tự lưu trong localStorage.
+- Run chạy tab hiện tại và nạp tất cả `.py` trong project vào filesystem ảo, hỗ trợ import file khác trong cùng thư mục hoặc từ gốc project. Đóng mọi tab sẽ vô hiệu hoá Run/Download file. Thay đổi code sau khi Run không ảnh hưởng bản chạy hiện tại.
+- Mỗi lần Run làm mới filesystem project và module Python đã import từ project. Thư mục làm việc là thư mục chứa tab đang chạy; `input.txt`/`output.txt` của File mode cũng nằm tại đó. Các file runtime tạo ra không tự lưu vào explorer.
 - Mỗi lần chạy có không gian biến mới. Python được tải từ CDN Pyodide nên cần kết nối mạng; không cần cài Python để thực thi mã trên trang.
 - Đây là Python trong trình duyệt; các tính năng phụ thuộc hệ điều hành như mở cửa sổ Tkinter hoặc chạy subprocess không được hỗ trợ.
 
 Runtime: [Pyodide](https://pyodide.org/en/0.27.4/usage/index.html), chạy trong Web Worker.
 
-Monaco dùng bản CDN cố định 0.52.2 (AMD) để giữ trang HTML tĩnh không cần build. Nếu CDN Monaco không tải được, trình soạn thảo văn bản thường vẫn hoạt động. Cần mạng để tải Monaco và Pyodide.
+Monaco dùng bản CDN cố định 0.52.2 (AMD) để giữ trang HTML tĩnh không cần build. Nếu CDN Monaco không tải được, trình soạn thảo văn bản thường vẫn hoạt động. Cần mạng để tải Monaco và Pyodide. Nếu browser chặn service worker hoặc khởi tạo console lỗi, app hiện nguyên nhân cụ thể và nút Retry console; Test cases và File mode vẫn chạy được trong lúc console tương tác chưa sẵn sàng.
 
 ## Input / Output modes
 
@@ -44,3 +48,11 @@ with open("output.txt", "w") as f:
 - Kết quả từng case: **Pass**, **Fail**, **Error**; mở **Actual output** để xem kết quả và lỗi. **Stop** ngắt cả đợt chạy và để các case chưa chạy ở trạng thái **Not run**.
 - So sánh chuẩn hóa CRLF thành LF và bỏ qua một dấu xuống dòng cuối. Các dấu cách và dòng trống còn lại được giữ nguyên. Giới hạn hiển thị không được tính là Pass nếu dữ liệu bị cắt.
 - Test cases tự lưu trong localStorage, riêng cho Test cases và File.
+
+## Kiểm tra
+
+Cài Playwright, fflate và `pyodide@0.27.4`, rồi chạy `NODE_PATH=/path/to/node_modules node python/tests/files.cjs`. Dùng Chrome (hoặc đặt `CHROME_PATH`). Test dùng Pyodide thật và Monaco vendored trong repo qua HTTP có COOP/COEP để kiểm tra import, console input, Test cases/File mode, Stop, explorer/tab, ZIP và fallback editor.
+
+Files → right-click a file → Download exports that exact file without opening it or changing the current tab.
+
+Chạy thêm `PYTHON_NO_ISOLATION=1 NODE_PATH=/path/to/node_modules node python/tests/files.cjs` để kiểm tra host tĩnh không cấp COOP/COEP, service worker tự phục hồi, lỗi quyền storage và Retry console.

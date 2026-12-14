@@ -130,6 +130,7 @@ $('explorer').oncontextmenu = event => {
   const folder = file ? file.path.slice(0,file.path.lastIndexOf('/')+1) : event.target.closest('details[data-folder]')?.dataset.folder || '';
   explorerContext = {folder,file}; contextOrigin = row?.querySelector('.explorer-name') || event.target.closest('summary') || $('toggle-explorer');
   $('context-rename').hidden = !file;
+  $('context-download').hidden = !file;
   $('context-delete').hidden = !file && !folder;
   $('context-delete').textContent = file ? 'Delete file' : 'Delete folder';
   const menu = $('explorer-menu'); menu.hidden = false;
@@ -143,6 +144,10 @@ $('context-rename').onclick = () => {
   const file = explorerContext.file; hideExplorerMenu();
   const index = project.files.indexOf(file);
   if (index >= 0) { selectFile(index); renameFile(); }
+};
+$('context-download').onclick = () => {
+  const file = explorerContext.file; hideExplorerMenu();
+  if (project.files.includes(file)) downloadFile(file);
 };
 $('context-delete').onclick = () => {
   const {file,folder} = explorerContext; hideExplorerMenu();
@@ -537,7 +542,12 @@ function download(filename, text, type) {
   const url = URL.createObjectURL(new Blob([text],{type})), link = document.createElement('a'); link.href = url; link.download = filename;
   document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url),1000);
 }
-$('download').onclick = () => { saveCurrent(); download(currentFile().path.split('/').pop(),currentFile().blob || currentFile().content,currentFile().blob?.type || (language(currentFile()) === 'html' ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8')); };
+function downloadFile(file) {
+  if (!file) return;
+  saveCurrent();
+  download(file.path.split('/').pop(),file.blob || file.content,file.blob?.type || (language(file) === 'html' ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8'));
+}
+$('download').onclick = () => downloadFile(currentFile());
 $('download-project').onclick = async () => {
   try { saveCurrent(); status('Preparing ZIP…'); const data = await Workspace.exportZIP(project); download('project.zip',data,'application/zip'); status('ZIP downloaded.'); }
   catch (error) { status('Could not export ZIP: '+error.message,true); }
