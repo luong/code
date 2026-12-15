@@ -76,7 +76,7 @@ document.querySelector('.explorer-heading').title = 'Drop a file here to move it
 function currentFile() { return project.files[project.current]; }
 function openFiles() { return project.openFiles.map(path => project.files.find(file => file.path === path)).filter(Boolean); }
 function touchActionButton(label) {
-  const button = document.createElement('button'); button.type = 'button'; button.className = 'touch-file-actions'; button.textContent = '⋯';
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'touch-file-actions'; button.textContent = '...';
   button.setAttribute('aria-label',label); button.setAttribute('aria-haspopup','menu'); button.setAttribute('aria-controls','explorer-menu'); button.setAttribute('aria-expanded','false');
   button.onclick = event => { event.preventDefault(); event.stopPropagation(); showExplorerMenu(button); };
   return button;

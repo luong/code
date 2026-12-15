@@ -6,15 +6,12 @@
 
 #folder-error:empty{display:none}
 
-/* Action menus are visible in mobile/tablet layouts and on touch devices. */
-.touch-file-actions{display:none!important}
-@media(max-width:1024px),(hover:none) and (pointer:coarse){
-  .explorer-heading{display:flex;align-items:center;justify-content:space-between;gap:4px}
+/* Shared explorer action menus for desktop, tablet, and mobile. */
+  .explorer-heading{display:flex;align-items:center;justify-content:space-between;gap:4px;padding-right:0}
   #file-tree summary{position:relative;padding-right:48px;min-height:44px;line-height:30px}
-  .touch-file-actions,#file-tree .touch-file-actions{display:inline-flex!important;align-items:center;justify-content:center;flex-shrink:0;min-width:44px;min-height:44px;padding:0;font-size:24px;border:0;background:transparent;touch-action:manipulation}
+  #explorer .touch-file-actions,#file-tree .touch-file-actions{display:inline-flex!important;align-items:center;justify-content:center;flex-shrink:0;width:44px;min-width:44px;min-height:44px;margin-left:auto;padding:0;font-size:16px;font-weight:400;letter-spacing:1px;border:0;background:transparent;touch-action:manipulation}
   #file-tree summary>.touch-file-actions{position:absolute;right:0;top:0}
   #file-tree .delete-file{display:none}
   .explorer-name{min-height:44px}
   .touch-file-actions[aria-expanded=true]{color:#82d9b4;background:#263b37!important;border-radius:6px}
   #explorer-menu button{min-height:44px}
-}

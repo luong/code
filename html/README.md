@@ -33,4 +33,4 @@ Files → right-click → New folder opens a dialog for a folder name or nested 
 
 Autocomplete regression checks: `NODE_PATH=/path/to/node_modules node html/tests/autocomplete.cjs` (requires Playwright and Chrome).
 
-- Trên giao diện mobile/tablet (rộng tối đa 1024px) hoặc thiết bị cảm ứng, chạm **⋯** cạnh file để mở Rename / Download / Delete; cạnh thư mục hoặc tiêu đề Files để tạo file/thư mục. Desktop tiếp tục dùng chuột phải.
+- Trên desktop, tablet và mobile, nhấn **...** cạnh file để mở Rename / Download / Delete; cạnh thư mục hoặc tiêu đề Files để tạo file/thư mục. Có thể dùng chuột phải để mở cùng menu.

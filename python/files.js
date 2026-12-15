@@ -63,7 +63,7 @@ window.PythonFiles = (() => {
   }
   function reveal(path) {let prefix='';for(const part of path.split('/').slice(0,-1)){prefix+=part+'/';collapsed.delete(prefix);}}
   function actionButton(label) {
-    const button=document.createElement('button');button.type='button';button.className='touch-file-actions';button.textContent='⋯';
+    const button=document.createElement('button');button.type='button';button.className='touch-file-actions';button.textContent='...';
     button.setAttribute('aria-label',label);button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-controls','explorer-menu');button.setAttribute('aria-expanded','false');
     button.onclick=event=>{event.preventDefault();event.stopPropagation();showMenu(button);};return button;
   }
