@@ -62,6 +62,11 @@ window.PythonFiles = (() => {
     element.ondrop=event=>{if(!dragged)return;event.preventDefault();event.stopPropagation();clearDrop();const error=rename(dragged,folder+dragged.path.split('/').pop());if(error)message(error);dragged=null;};
   }
   function reveal(path) {let prefix='';for(const part of path.split('/').slice(0,-1)){prefix+=part+'/';collapsed.delete(prefix);}}
+  function actionButton(label) {
+    const button=document.createElement('button');button.type='button';button.className='touch-file-actions';button.textContent='⋯';
+    button.setAttribute('aria-label',label);button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-controls','explorer-menu');button.setAttribute('aria-expanded','false');
+    button.onclick=event=>{event.preventDefault();event.stopPropagation();showMenu(button);};return button;
+  }
   function renderTree() {
     const next=JSON.stringify([state.files.map(file=>file.path),state.folders]);
     if(signature===next) {for(const button of $('file-tree').querySelectorAll('.explorer-name'))button.setAttribute('aria-current',String(button.title===state.current));return;}
@@ -73,7 +78,7 @@ window.PythonFiles = (() => {
       const result=[];
       for(const [name,child] of [...node.folders].sort(([a],[b])=>a.localeCompare(b))) {
         const details=document.createElement('details'),summary=document.createElement('summary'),path=prefix+name+'/';
-        summary.textContent=name;details.dataset.folder=path;details.open=!collapsed.has(path);details.append(summary,...children(child,path));dropTarget(details,path);
+        summary.textContent=name;summary.append(actionButton(`Actions for ${path}`));details.dataset.folder=path;details.open=!collapsed.has(path);details.append(summary,...children(child,path));dropTarget(details,path);
         details.ontoggle=()=>{if(!details.isConnected)return;details.open?collapsed.delete(path):collapsed.add(path);};result.push(details);
       }
       for(const file of [...node.files].sort((a,b)=>a.path.localeCompare(b.path))) {
@@ -81,7 +86,7 @@ window.PythonFiles = (() => {
         row.ondragstart=event=>{dragged=file;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',file.path);};row.ondragend=()=>{dragged=null;clearDrop();};
         const name=document.createElement('button');name.type='button';name.className='explorer-name';name.title=file.path;name.textContent=file.path.split('/').pop();name.setAttribute('aria-current',String(file.path===state.current));name.onclick=()=>activate(file.path);
         const remove=document.createElement('button');remove.type='button';remove.className='delete-file';remove.textContent='×';remove.title=`Delete ${file.path}`;remove.setAttribute('aria-label',`Delete ${file.path}`);remove.onclick=()=>requestDelete([file],file.path);
-        row.append(name,remove);result.push(row);
+        row.append(name,remove,actionButton(`Actions for ${file.path}`));result.push(row);
       }
       return result;
     }
@@ -124,13 +129,17 @@ window.PythonFiles = (() => {
     pendingDelete={files,folder};$('delete-name').textContent=label;$('delete-description').textContent=`This permanently deletes ${files.length} file${files.length===1?'':'s'} and their contents.`;$('delete-dialog').showModal();
   }
   $('delete-cancel').onclick=()=>$('delete-dialog').close();$('delete-confirm').onclick=()=>{removeFiles(pendingDelete.files,pendingDelete.folder);$('delete-dialog').close();};$('delete-dialog').addEventListener('close',()=>{pendingDelete=[];});
-  function hideMenu() {$('explorer-menu').hidden=true;}
-  $('explorer').oncontextmenu=event=>{
-    event.preventDefault();const row=event.target.closest('[data-path]'),file=row?state.files.find(file=>file.path===row.dataset.path):null;
-    const folder=file?file.path.slice(0,file.path.lastIndexOf('/')+1):event.target.closest('[data-folder]')?.dataset.folder||'';menuContext={file,folder};
+  let menuTrigger=null;
+  function hideMenu() {$('explorer-menu').hidden=true;menuTrigger?.setAttribute('aria-expanded','false');menuTrigger=null;}
+  function showMenu(target,x,y) {
+    hideMenu();menuTrigger=target.closest('.touch-file-actions');menuTrigger?.setAttribute('aria-expanded','true');
+    const row=target.closest('[data-path]'),file=row?state.files.find(file=>file.path===row.dataset.path):null;
+    const folder=file?file.path.slice(0,file.path.lastIndexOf('/')+1):target.closest('[data-folder]')?.dataset.folder||'';menuContext={file,folder};
     $('context-new-file').hidden=!!file;$('context-new-folder').hidden=!!file;$('context-rename').hidden=!file;$('context-download').hidden=!file;$('context-delete').hidden=!file&&!folder;$('context-delete').textContent=file?'Delete file':'Delete folder';
-    const menu=$('explorer-menu');menu.hidden=false;const rect=event.target.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX||rect.left,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY||rect.bottom,innerHeight-menu.offsetHeight-8))+'px';(file?$('context-rename'):$('context-new-file')).focus();
-  };
+    const menu=$('explorer-menu');menu.hidden=false;const rect=target.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(x??rect.left,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(y??rect.bottom,innerHeight-menu.offsetHeight-8))+'px';(file?$('context-rename'):$('context-new-file')).focus();
+  }
+  $('explorer').oncontextmenu=event=>{event.preventDefault();showMenu(event.target,event.clientX,event.clientY);};
+  document.querySelector('.explorer-heading').append(actionButton('File explorer actions'));
   $('context-new-file').onclick=()=>{hideMenu();fileDialog(null,menuContext.folder);};$('context-rename').onclick=()=>{hideMenu();fileDialog(menuContext.file);};
   $('context-new-folder').onclick=()=>{hideMenu();$('folder-path').value=menuContext.folder;$('folder-error').textContent='';$('folder-path').removeAttribute('aria-invalid');$('folder-dialog').showModal();$('folder-path').focus();};
   $('folder-cancel').onclick=()=>$('folder-dialog').close();
