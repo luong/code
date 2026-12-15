@@ -45,7 +45,7 @@ async function main() {
     const initialCount=await page.evaluate(() => project.files.length);
     await page.locator('#new-file').click(); await page.locator('#cancel-new-file').click();
     assert.equal(await page.evaluate(() => project.files.length),initialCount);
-    await page.locator('#new-file').click(); await page.locator('#new-file-path').fill('file1.html');
+    await page.locator('#new-file').click(); await page.locator('#new-file-path').fill('index.html');
     await page.locator('#confirm-new-file').click();
     assert.ok((await page.locator('#new-file-error').textContent()).includes('already exists'));
     await page.keyboard.press('Escape');
@@ -212,11 +212,11 @@ async function main() {
     await page.locator('[data-folder="scratch/"] > summary').click({button:'right'});
     await page.locator('#context-new-file').click();
     await page.locator('#confirm-new-file').click();
-    assert.equal(await page.locator('[role=tab][aria-selected=true]').getAttribute('aria-label'),'scratch/file1.html');
-    await page.locator('[data-path="scratch/file1.html"]').click({button:'right'});
+    assert.equal(await page.locator('[role=tab][aria-selected=true]').getAttribute('aria-label'),'scratch/index.html');
+    await page.locator('[data-path="scratch/index.html"]').click({button:'right'});
     await page.locator('#context-delete').click();
     assert.equal(await page.locator('#close-file-dialog').isVisible(),false);
-    assert.equal(await page.locator('[data-path="scratch/file1.html"]').count(),0);
+    assert.equal(await page.locator('[data-path="scratch/index.html"]').count(),0);
     await page.locator('[data-folder="scratch/"] > summary').click({button:'right'});
     await page.locator('#context-delete').click();
     assert.equal(await page.locator('#close-file-title').textContent(),'Delete folder?');
@@ -291,7 +291,7 @@ async function main() {
     await page.locator('#menu-toggle').click(); await page.locator('#reset').click();
     await page.locator('#confirm-reset').click();
     assert.equal(await page.locator('#reset-dialog').isVisible(),false);
-    assert.deepEqual(await page.evaluate(() => project.files.map(file=>({path:file.path,content:file.content}))),[{path:'file1.html',content:''}]);
+    assert.deepEqual(await page.evaluate(() => project.files.map(file=>({path:file.path,content:file.content}))),[{path:'index.html',content:''}]);
     await page.evaluate(() => persist()); await page.reload(); await page.evaluate(() => workspaceReady);
     assert.equal(await page.evaluate(() => project.files.length),1);
     assert.equal(await page.evaluate(() => project.files[0].content),'');

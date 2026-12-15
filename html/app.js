@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'html-terminal-files-v1';
 const DEFAULT_HTML = '<!doctype html>\n<html>\n<head><title>My first page</title></head>\n<body><h1>Hello!</h1></body>\n</html>';
-let project = {folders:[],files:[{path:'file1.html',content:DEFAULT_HTML}],current:0,viewport:'responsive',split:50};
+let project = {folders:[],files:[{path:'index.html',content:DEFAULT_HTML}],current:0,viewport:'responsive',split:50};
 let previewPayload = null;
 let editor = null, previewTimer, previewToken = '', consoleLines = 0, saveError = false;
 const models = new Map();
@@ -322,7 +322,7 @@ function deleteFiles(files,folder = null) {
   project.openFiles = project.openFiles.filter(path => !paths.has(path));
   project.files = project.files.filter(file => !removed.includes(file));
   if (folder) project.folders = project.folders.filter(path => !path.startsWith(folder));
-  if (!project.files.length) project.files.push({path:'file1.html',content:''});
+  if (!project.files.length) project.files.push({path:'index.html',content:''});
   const next = project.files.indexOf(selected);
   selectFile(next >= 0 ? next : project.files.findIndex(file => file.path === project.openFiles.at(-1)),false);
   for (const file of removed) { models.get(file)?.dispose(); models.delete(file); }
@@ -352,9 +352,12 @@ $('rename-file-form').onsubmit = e => {
   renderTabs(); persist(); renderPreview(); $('rename-file-dialog').close();
 };
 function newFile(folder = '') {
+  let path = folder + 'index.html';
   let n = 1;
-  while (project.files.some(file => file.path.toLowerCase() === `${folder}file${n}.html`.toLowerCase())) n++;
-  $('new-file-path').value = `${folder}file${n}.html`;
+  while (ProjectFolders.conflict(project.files,project.folders,path)) {
+    path = `${folder}file${n++}.html`;
+  }
+  $('new-file-path').value = path;
   $('new-file-error').textContent = ''; $('new-file-path').removeAttribute('aria-invalid');
   $('new-file-dialog').showModal(); $('new-file-path').focus();
   $('new-file-path').setSelectionRange(folder.length,$('new-file-path').value.length-5);
@@ -580,7 +583,7 @@ $('download-project').onclick = async () => {
 };
 function replaceFiles(files,folders = []) {
   folders = ProjectFolders.list(folders);
-  if (!files.length && folders.length) files = [{path:'file1.html',content:''}];
+  if (!files.length && folders.length) files = [{path:'index.html',content:''}];
   if (!validFiles(files)) throw Error('Invalid project files or duplicate paths.');
   clearTimeout(previewTimer);
   const oldModels = [...models.values()]; models.clear();
@@ -628,7 +631,7 @@ $('reset').onclick = () => $('reset-dialog').showModal();
 $('cancel-reset').onclick = () => $('reset-dialog').close();
 $('reset-dialog').addEventListener('close',() => $('menu-toggle').focus());
 $('confirm-reset').onclick = () => {
-  replaceFiles([{path:'file1.html',content:''}]); clearConsole();
+  replaceFiles([{path:'index.html',content:''}]); clearConsole();
   $('reset-dialog').close();
 };
 selectFile(project.current,false); resizePreview();
