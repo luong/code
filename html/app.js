@@ -75,6 +75,12 @@ dropFolder(document.querySelector('.explorer-heading'),'');
 document.querySelector('.explorer-heading').title = 'Drop a file here to move it to the root';
 function currentFile() { return project.files[project.current]; }
 function openFiles() { return project.openFiles.map(path => project.files.find(file => file.path === path)).filter(Boolean); }
+function touchActionButton(label) {
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'touch-file-actions'; button.textContent = '⋯';
+  button.setAttribute('aria-label',label); button.setAttribute('aria-haspopup','menu'); button.setAttribute('aria-controls','explorer-menu'); button.setAttribute('aria-expanded','false');
+  button.onclick = event => { event.preventDefault(); event.stopPropagation(); showExplorerMenu(button); };
+  return button;
+}
 function renderExplorer() {
   const signature = JSON.stringify([project.files.map(file => file.path),project.folders]);
   if (signature === explorerSignature) {
@@ -102,7 +108,7 @@ function renderExplorer() {
     const nodes = [];
     for (const [name,child] of [...folder.folders].sort(([a],[b]) => a.localeCompare(b))) {
       const path = prefix+name+'/', details = document.createElement('details'); details.open = !collapsedFolders.has(path);
-      const summary = document.createElement('summary'); summary.textContent = name;
+      const summary = document.createElement('summary'); summary.textContent = name; summary.append(touchActionButton(`Actions for ${path}`));
       details.dataset.folder = path; dropFolder(details,path);
       details.ontoggle = () => { if (!details.isConnected) return; if (details.open) collapsedFolders.delete(path); else collapsedFolders.add(path); };
       details.append(summary,...entries(child,path)); nodes.push(details);
@@ -119,7 +125,7 @@ function renderExplorer() {
       const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'delete-file';
       remove.textContent = '×'; remove.title = `Delete ${file.path}`; remove.setAttribute('aria-label',`Delete ${file.path}`);
       remove.onclick = () => requestCloseFile(file);
-      row.append(button,remove); nodes.push(row);
+      row.append(button,remove,touchActionButton(`Actions for ${file.path}`)); nodes.push(row);
     }
     return nodes;
   }
@@ -129,14 +135,16 @@ let explorerContext = {folder:'',file:null};
 let contextOrigin = null;
 function hideExplorerMenu(restoreFocus = false) {
   $('explorer-menu').hidden = true;
+  contextOrigin?.closest('.touch-file-actions')?.setAttribute('aria-expanded','false');
   if (restoreFocus && contextOrigin?.isConnected) contextOrigin.focus();
 }
-$('explorer').oncontextmenu = event => {
-  event.preventDefault();
-  const row = event.target.closest('.explorer-file');
+function showExplorerMenu(target,x,y) {
+  hideExplorerMenu();
+  const row = target.closest('.explorer-file');
   const file = row ? project.files.find(file => file.path === row.dataset.path) : null;
-  const folder = file ? file.path.slice(0,file.path.lastIndexOf('/')+1) : event.target.closest('details[data-folder]')?.dataset.folder || '';
-  explorerContext = {folder,file}; contextOrigin = row?.querySelector('.explorer-name') || event.target.closest('summary') || $('toggle-explorer');
+  const folder = file ? file.path.slice(0,file.path.lastIndexOf('/')+1) : target.closest('details[data-folder]')?.dataset.folder || '';
+  explorerContext = {folder,file}; contextOrigin = target.closest('.touch-file-actions') || row?.querySelector('.explorer-name') || target.closest('summary') || $('toggle-explorer');
+  contextOrigin.closest('.touch-file-actions')?.setAttribute('aria-expanded','true');
   $('context-new-file').hidden = !!file;
   $('context-new-folder').hidden = !!file;
   $('context-rename').hidden = !file;
@@ -145,10 +153,12 @@ $('explorer').oncontextmenu = event => {
   $('context-delete').textContent = file ? 'Delete file' : 'Delete folder';
   const menu = $('explorer-menu'); menu.hidden = false;
   const rect = contextOrigin.getBoundingClientRect();
-  menu.style.left = Math.max(8,Math.min(event.clientX || rect.left,innerWidth-menu.offsetWidth-8))+'px';
-  menu.style.top = Math.max(8,Math.min(event.clientY || rect.bottom,innerHeight-menu.offsetHeight-8))+'px';
+  menu.style.left = Math.max(8,Math.min(x ?? rect.left,innerWidth-menu.offsetWidth-8))+'px';
+  menu.style.top = Math.max(8,Math.min(y ?? rect.bottom,innerHeight-menu.offsetHeight-8))+'px';
   (file ? $('context-rename') : $('context-new-file')).focus();
-};
+}
+$('explorer').oncontextmenu = event => { event.preventDefault(); showExplorerMenu(event.target,event.clientX,event.clientY); };
+document.querySelector('.explorer-heading').append(touchActionButton('File explorer actions'));
 $('context-new-file').onclick = () => { const folder = explorerContext.folder; hideExplorerMenu(); newFile(folder); };
 $('context-new-folder').onclick = () => {
   const folder = explorerContext.folder; hideExplorerMenu();

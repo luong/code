@@ -32,3 +32,5 @@ Files → right-click a file → Download exports that exact file without openin
 Files → right-click → New folder opens a dialog for a folder name or nested path (for example `assets/images/icons`). Empty folders persist across reloads and ZIP export/import. Right-click a folder to create files/subfolders within it or delete the entire subtree.
 
 Autocomplete regression checks: `NODE_PATH=/path/to/node_modules node html/tests/autocomplete.cjs` (requires Playwright and Chrome).
+
+- Trên iPhone/iPad, chạm **⋯** cạnh file để mở Rename / Download / Delete; cạnh thư mục hoặc tiêu đề Files để tạo file/thư mục. Desktop tiếp tục dùng chuột phải.

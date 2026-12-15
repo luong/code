@@ -20,3 +20,17 @@
 .browser-bar{display:flex;align-items:center;gap:18px;min-height:40px;padding:7px 12px 0;background:#202936;border-bottom:1px solid #303949;flex-shrink:0}.window-dots{display:flex;gap:5px;padding-bottom:7px}.window-dots span{width:8px;height:8px;border-radius:50%;background:#f08080}.window-dots span:nth-child(2){background:#e4c580}.window-dots span:nth-child(3){background:#82d9b4}.browser-tab{display:flex;align-items:center;gap:8px;min-width:0;width:240px;max-width:calc(100% - 65px);padding:8px 12px;background:#303a49;border-radius:7px 7px 0 0;color:#cbd7e7;font-size:12px}.browser-tab svg{flex-shrink:0}#preview-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 #folder-error:empty{display:none}
+
+/* Touch menus are available on iPhone/iPad, including wide tablet screens. */
+.touch-file-actions{display:none!important}
+@media(hover:none) and (pointer:coarse){
+  .explorer-heading{display:flex;align-items:center;justify-content:space-between;gap:4px}
+  #file-tree summary{position:relative;padding-right:48px;min-height:44px;line-height:30px}
+  .touch-file-actions,#file-tree .touch-file-actions{display:inline-flex!important;align-items:center;justify-content:center;flex-shrink:0;min-width:44px;min-height:44px;padding:0;font-size:24px;border:0;background:transparent;touch-action:manipulation}
+  #file-tree summary>.touch-file-actions{position:absolute;right:0;top:0}
+  #file-tree .delete-file{display:none}
+  .explorer-name{min-height:44px}
+  .touch-file-actions[aria-expanded=true]{color:#82d9b4;background:#263b37!important;border-radius:6px}
+  #explorer-menu button{min-height:44px}
+  .explorer-heading>span{flex:1}
+}
