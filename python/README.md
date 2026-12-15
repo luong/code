@@ -59,5 +59,5 @@ Chạy thêm `PYTHON_NO_ISOLATION=1 NODE_PATH=/path/to/node_modules node python/
 
 Files → right-click → New folder opens a dialog for a folder name or nested path (for example `assets/images/icons`). Empty folders persist across reloads and ZIP export/import. Right-click a folder to create files/subfolders within it or delete the entire subtree.
 
-- Trên iPhone/iPad (thiết bị cảm ứng), chạm **⋯** cạnh file để mở Rename / Download / Delete; cạnh thư mục hoặc tiêu đề Files để tạo file/thư mục. Desktop tiếp tục dùng chuột phải.
+- Trên giao diện mobile/tablet (rộng tối đa 1024px) hoặc thiết bị cảm ứng, chạm **⋯** cạnh file để mở Rename / Download / Delete; cạnh thư mục hoặc tiêu đề Files để tạo file/thư mục. Desktop tiếp tục dùng chuột phải.
 - Kiểm tra menu cảm ứng: `NODE_PATH=/path/to/node_modules node python/tests/touch-menu.cjs`; thêm `BROWSER=webkit` để chạy bằng WebKit.

@@ -5,11 +5,11 @@ const root=path.resolve(__dirname,'../..');
 (async()=>{
 const browser=await (process.env.BROWSER==='webkit'?webkit:chromium).launch({headless:true,...(process.env.BROWSER==='webkit'?{}:{executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'})});
 try {
-for(const device of [{name:'iPhone',width:390,height:844,touch:true},{name:'iPad',width:1024,height:1366,touch:true},{name:'Desktop',width:1440,height:900,touch:false}]){
+for(const device of [{name:'Mobile',width:390,height:844,touch:true},{name:'Tablet',width:800,height:1280,touch:true},{name:'Wide touch tablet',width:1366,height:1024,touch:true},{name:'Tablet with mouse',width:1024,height:768,touch:false},{name:'Desktop',width:1440,height:900,touch:false}]){
 const context=await browser.newContext({viewport:{width:device.width,height:device.height},hasTouch:device.touch,isMobile:device.touch,acceptDownloads:true});const page=await context.newPage();
 await page.route('http://test/**',route=>{const path=route.request().url().replace('http://test/','');if(path==='python/app.js')return route.fulfill({body:''});try{route.fulfill({body:fs.readFileSync(root+'/'+path),contentType:path.endsWith('.css')?'text/css':path.endsWith('.js')?'text/javascript':'text/html'})}catch{route.fulfill({status:404,body:''})}});
 await page.goto('http://test/python/index.html');await page.evaluate(()=>PythonFiles.attach({show(){},read(){return ""}}));await page.locator('#toggle-explorer').click();
-let more=page.locator('[data-path="main.py"] .touch-file-actions');assert.equal(await more.isVisible(),device.touch);
+let more=page.locator('[data-path="main.py"] .touch-file-actions');assert.equal(await more.isVisible(),device.touch||device.width<=1024);
 if(device.touch){
 await more.tap();assert(await page.locator('#explorer-menu').isVisible());assert.equal(await more.getAttribute('aria-expanded'),'true');
 const box=await page.locator('#explorer-menu').boundingBox();assert(box.x>=0&&box.x+box.width<=device.width&&box.y+box.height<=device.height);
@@ -19,7 +19,7 @@ await more.tap();await page.locator('header').tap();assert.equal(await page.loca
 await page.locator('.explorer-heading .touch-file-actions').tap();await page.locator('#context-new-folder').tap();await page.locator('#folder-path').fill('tools');await page.locator('#folder-form button[type=submit]').tap();
 await page.locator('[data-folder="tools/"] summary .touch-file-actions').tap();assert(await page.locator('#context-new-file').isVisible());assert(await page.locator('#context-delete').isVisible());await page.locator('header').tap();
 await more.tap();await page.locator('#context-delete').tap();assert.equal(await page.locator('[data-path="renamed.py"]').count(),0);
-} else {await page.locator('[data-path="main.py"]').click({button:'right'});assert(await page.locator('#explorer-menu').isVisible());}
+} else {if(device.width<=1024){await more.click();assert(await page.locator('#explorer-menu').isVisible());await page.locator('header').click();}await page.locator('[data-path="main.py"]').click({button:'right'});assert(await page.locator('#explorer-menu').isVisible());}
 console.log('PASS '+device.name);await context.close();
 }
 }finally{await browser.close()}
