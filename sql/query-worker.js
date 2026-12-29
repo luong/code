@@ -7,6 +7,9 @@ onmessage = async ({data}) => {
     db.run('PRAGMA foreign_keys = ON');
     if (data.restore) {
       if (!data.query.trim()) throw Error('The SQL file is empty.');
+      // Dumps may load child rows before creating their referenced tables.
+      // Validate the complete database below instead of enforcing load order.
+      db.run('PRAGMA foreign_keys = OFF');
       db.run(data.query);
       // Accept SQL files with or without an explicit final COMMIT.
       try { db.run('COMMIT'); } catch (error) {
@@ -14,6 +17,7 @@ onmessage = async ({data}) => {
       }
       if (!db.exec("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")[0]?.values.length) throw Error('No tables found in the SQL file.');
       if (db.exec('PRAGMA foreign_key_check')[0]?.values.length) throw Error('The SQL file contains invalid foreign key references.');
+      db.run('PRAGMA foreign_keys = ON');
       postMessage({database:db.export()});
       return;
     }
