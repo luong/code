@@ -9,6 +9,7 @@ try { columnOrders = Object.assign(Object.create(null), JSON.parse(localStorage.
 const TYPES = ['INTEGER', 'REAL', 'VARCHAR', 'TEXT', 'DATE', 'BOOLEAN'];
 let SQL, db, selected = '', original = [], worker = null;
 let workerOperation = 'query';
+let runStopTimer = null;
 let activeView = 'tables';
 const dataDrafts = new Map();
 let uniqueGroups = [], originalUnique = [], originalPrimary = [];
@@ -340,6 +341,8 @@ function renderTabs(tables) {
     return tab;
   });
   const query = node('button', 'Query'); query.id = 'query-tab'; query.type = 'button';
+  const queryIcon = node('span', '>_'); queryIcon.className = 'query-tab-icon'; queryIcon.setAttribute('aria-hidden', 'true');
+  query.prepend(queryIcon);
   query.setAttribute('role', 'tab'); query.setAttribute('aria-controls', 'query-panel');
   query.setAttribute('aria-selected', activeView === 'query' || !tables.length);
   query.tabIndex = activeView === 'query' || !tables.length ? 0 : -1;
@@ -627,34 +630,25 @@ $('backup').onclick = () => {
     status('Backup downloaded.');
   } catch (error) { status('Could not create backup: ' + error.message, true); }
 };
-$('restore').onclick = () => { if (db && !worker) $('restore-file').click(); };
-$('restore-file').onchange = () => {
-  const file = $('restore-file').files[0];
-  $('restore-file').value = '';
+$('open-sql').onclick = () => { if (db && !worker) $('open-sql-file').click(); };
+let openSqlRequest = 0;
+$('open-sql-file').onchange = async () => {
+  const file = $('open-sql-file').files[0];
+  $('open-sql-file').value = '';
   if (!file || !db || worker) return;
-  const hasTables = rows("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").length;
-  if ((hasTables || [...dataDrafts.values()].some(hasDataChanges)) && !confirm(`Restore "${file.name}"? This replaces all current tables and data, including unfinished edits.`)) return;
-  const task = new Worker('query-worker.js');
-  worker = task; workerOperation = 'restore'; activeView = 'query';
-  busy(true); status('Restoring database…');
-  const finish = data => {
-    if (worker !== task) return;
-    task.terminate(); worker = null; workerOperation = 'query';
-    if (data.error) { busy(false); status('Restore failed. Current data was kept: ' + data.error, true); return; }
-    let restored;
-    try { restored = new SQL.Database(data.database); restored.run('PRAGMA foreign_keys=ON'); }
-    catch (error) { restored?.close(); busy(false); status('Restore failed. Current data was kept: ' + error.message, true); return; }
-    db.close(); db = restored;
-    dataDrafts.clear(); columnOrders = Object.create(null); selected = ''; activeView = 'tables';
-    save();
-    try { localStorage.removeItem(ORDER_KEY); } catch {}
-    busy(false);
-    $('query-results').replaceChildren(node('p', 'Query results will appear here.', 'muted'));
-    if (!$('status').classList.contains('error')) status('Database restored.');
-  };
-  task.onmessage = e => finish(e.data);
-  task.onerror = e => finish({error:e.message || 'Unable to start restore worker.'});
-  file.text().then(query => { if (worker === task) task.postMessage({restore:true, query}); }).catch(error => finish({error:error.message}));
+  const request = ++openSqlRequest;
+  try {
+    const query = await file.text();
+    if (request !== openSqlRequest) return;
+    $('query').value = query;
+    activeView = 'query';
+    refresh();
+    $('query').focus();
+    status(`Opened "${file.name}". Click Run to execute.`);
+    $('query').dispatchEvent(new Event('input'));
+  } catch (error) {
+    if (request === openSqlRequest) status('Could not open SQL file: ' + error.message, true);
+  }
 };
 $('new-table').onclick = () => openStructure(false);
 $('generate-data').onclick = () => {
@@ -986,18 +980,32 @@ $('structure-form').onsubmit = e => {
   finally { db.run('PRAGMA foreign_keys=ON'); }
 };
 function busy(value) {
-  $('run').disabled = $('new-table').disabled = $('backup').disabled = $('restore').disabled = $('database-menu-toggle').disabled = value;
+  clearTimeout(runStopTimer);
+  runStopTimer = null;
+  $('run').textContent = 'Run';
+  $('run').disabled = $('new-table').disabled = $('backup').disabled = $('open-sql').disabled = $('database-menu-toggle').disabled = value;
   if (value) closeDatabaseMenu();
-  $('stop').disabled = !value;
+  if (value && workerOperation !== 'generate') {
+    const task = worker;
+    runStopTimer = setTimeout(() => {
+      if (!task || worker !== task) return;
+      $('run').textContent = 'Stop';
+      $('run').disabled = false;
+    }, 3000);
+  }
   refresh();
 }
 $('run').onclick = () => {
+  if (worker && $('run').textContent === 'Stop') { stopQuery(); return; }
   if (worker || !db || !$('query').value.trim()) return;
   if ([...dataDrafts.values()].some(hasDataChanges)) { status('Save or reset table edits before running SQL.', true); return; }
   const start = performance.now();
-  workerOperation = 'query'; worker = new Worker('query-worker.js'); busy(true); status('Running query…'); $('query-results').replaceChildren(node('p', 'Running…', 'muted'));
+  workerOperation = 'query'; worker = new Worker('query-worker.js');
+  const task = worker;
+  busy(true); status('Running query…'); $('query-results').replaceChildren(node('p', 'Running…', 'muted'));
   const finish = data => {
-    worker.terminate(); worker = null;
+    if (worker !== task) return;
+    task.terminate(); worker = null;
     if (data.database) { dataDrafts.clear(); db.close(); db = new SQL.Database(data.database); db.run('PRAGMA foreign_keys=ON'); save(); }
     busy(false); $('query-results').replaceChildren();
     if (data.error) { $('query-results').append(node('p', data.error, 'error')); status('Query failed. Earlier completed statements may have changed the database.', true); }
@@ -1017,12 +1025,10 @@ $('run').onclick = () => {
   worker.onerror = e => finish({error:e.message || 'Unable to start query worker.'});
   worker.postMessage({database:exportDatabase(), query:$('query').value});
 };
-$('stop').onclick = () => {
-  const restoring = workerOperation === 'restore';
+function stopQuery() {
   worker?.terminate(); worker = null; workerOperation = 'query'; busy(false);
-  if (restoring) status('Restore stopped. Current data was kept.');
-  else { $('query-results').replaceChildren(node('p', 'Query stopped. Changes from this run were discarded.', 'muted')); status('Query stopped.'); }
-};
+  { $('query-results').replaceChildren(node('p', 'Query stopped. Changes from this run were discarded.', 'muted')); status('Query stopped.'); }
+}
 $('query').onkeydown = e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); $('run').click(); }
   if (e.key === 'Tab') { e.preventDefault(); const input = e.target; input.setRangeText('    ', input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
