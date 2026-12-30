@@ -341,7 +341,8 @@ function renderTabs(tables) {
     return tab;
   });
   const query = node('button', 'Query'); query.id = 'query-tab'; query.type = 'button';
-  const queryIcon = node('span', '>_'); queryIcon.className = 'query-tab-icon'; queryIcon.setAttribute('aria-hidden', 'true');
+  const queryIcon = node('span'); queryIcon.className = 'query-tab-icon'; queryIcon.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 4; i++) queryIcon.append(node('span'));
   query.prepend(queryIcon);
   query.setAttribute('role', 'tab'); query.setAttribute('aria-controls', 'query-panel');
   query.setAttribute('aria-selected', activeView === 'query' || !tables.length);
